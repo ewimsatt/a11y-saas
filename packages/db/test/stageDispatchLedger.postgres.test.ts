@@ -6,6 +6,7 @@ import { PrismaPg } from '@prisma/adapter-pg';
 import { Pool } from 'pg';
 import { afterAll, beforeEach, describe, expect, it } from 'vitest';
 import {
+  cancelScan,
   canonicalizeTerminalStageDispatches,
   claimNextStageDispatch,
   claimStageRun,
@@ -84,14 +85,22 @@ async function databaseNow(client: PrismaClient): Promise<Date> {
   return rows[0]!.now;
 }
 
+async function clearOwnedProjects() {
+  const ownedProject = { scan: { project: { name: { startsWith: runPrefix } } } };
+  // Finding -> Scan intentionally has no cascade. Delete only this suite's dependent
+  // observations first so cancellation's preserved evidence cannot contaminate a later case.
+  await first.prisma.finding.deleteMany({ where: ownedProject });
+  await first.prisma.project.deleteMany({ where: { name: { startsWith: runPrefix } } });
+}
+
 describe('PostgreSQL stage-dispatch token-fenced foundation', () => {
   beforeEach(async () => {
     // Cleanup is constrained to this run's owned projects in an unmistakably disposable database.
-    await first.prisma.project.deleteMany({ where: { name: { startsWith: runPrefix } } });
+    await clearOwnedProjects();
   });
 
   afterAll(async () => {
-    await first.prisma.project.deleteMany({ where: { name: { startsWith: runPrefix } } });
+    await clearOwnedProjects();
     await Promise.all([first.prisma.$disconnect(), second.prisma.$disconnect()]);
     await Promise.all([first.pool.end(), second.pool.end()]);
   });
@@ -376,6 +385,55 @@ describe('PostgreSQL stage-dispatch token-fenced foundation', () => {
     expect(failed).toMatchObject({ state: 'DEAD', completedAt: failedAt, claimToken: null, runClaimToken: null });
     await expect(canonicalizeTerminalStageDispatches(first.prisma)).resolves.toBe(0);
     await expect(claimNextStageDispatch(first.prisma, { leaseMs: 30_000 })).resolves.toBeNull();
+  });
+
+  it('cancels a pending scan atomically, fences every old owner, and preserves analyzed evidence', async () => {
+    const scanId = await createDispatch(first.prisma, 'cancel-pending');
+    const analyzed = await first.prisma.page.create({ data: { scanId, url: 'https://cancel-pending.test/analyzed', outcome: 'ANALYZED', status: 200 } });
+    const pending = await first.prisma.page.create({ data: { scanId, url: 'https://cancel-pending.test/pending' } });
+    await first.prisma.rule.upsert({ where: { id: 'cancel-rule' }, update: {}, create: { id: 'cancel-rule', title: 'Cancellation rule', wcagRefs: [] } });
+    await first.prisma.finding.create({ data: { scanId, pageId: analyzed.id, ruleId: 'cancel-rule', severity: 'SERIOUS', fingerprint: 'cancel-regressed', message: 'Observed before cancellation', status: 'REGRESSED' } });
+    await first.prisma.scanDispatch.update({
+      where: { scanId },
+      data: {
+        state: 'ENQUEUED',
+        claimToken: '00000000-0000-4000-8000-000000000061',
+        leaseUntil: new Date(Date.now() + 60_000),
+        runClaimToken: '00000000-0000-4000-8000-000000000062',
+        runLeaseUntil: new Date(Date.now() + 60_000)
+      }
+    });
+
+    const result = await cancelScan(first.prisma, scanId);
+    expect(result).toMatchObject({ kind: 'cancelled', scanId, status: 'cancelled', coverage: 'PARTIAL' });
+    const [scan, dispatch, savedAnalyzed, cancelledPending, preservedFinding] = await Promise.all([
+      first.prisma.scan.findUniqueOrThrow({ where: { id: scanId } }),
+      first.prisma.scanDispatch.findUniqueOrThrow({ where: { scanId } }),
+      first.prisma.page.findUniqueOrThrow({ where: { id: analyzed.id } }),
+      first.prisma.page.findUniqueOrThrow({ where: { id: pending.id } }),
+      first.prisma.finding.findUniqueOrThrow({ where: { scan_fingerprint: { scanId, fingerprint: 'cancel-regressed' } } })
+    ]);
+    expect(scan).toMatchObject({ status: 'cancelled', coverage: 'PARTIAL' });
+    expect(scan.cancelledAt).not.toBeNull();
+    expect(dispatch).toMatchObject({ state: 'DEAD', lastErrorCode: 'CANCELLED_BY_USER', claimToken: null, leaseUntil: null, runClaimToken: null, runLeaseUntil: null });
+    expect(savedAnalyzed).toMatchObject({ outcome: 'ANALYZED', status: 200, error: null });
+    expect(preservedFinding).toMatchObject({ status: 'OPEN', message: 'Observed before cancellation' });
+    expect(cancelledPending).toMatchObject({ outcome: 'FAILED', status: null, error: 'Cancelled before analysis' });
+    await expect(claimNextStageDispatch(first.prisma, { scanId, leaseMs: 30_000 })).resolves.toBeNull();
+    await expect(claimStageRun(first.prisma, { scanId, stage: 'CRAWL', generation: 0, leaseMs: 30_000 })).resolves.toBeNull();
+    await expect(cancelScan(first.prisma, scanId)).resolves.toMatchObject({ kind: 'cancelled', scanId, coverage: 'PARTIAL' });
+  });
+
+  it('distinguishes unknown scans from existing terminal or active scans that lack a dispatch ledger', async () => {
+    const project = await first.prisma.project.create({ data: { name: `${runPrefix}-missing-ledger`, baseUrl: 'https://missing-ledger.test' } });
+    const [completed, active] = await Promise.all([
+      first.prisma.scan.create({ data: { projectId: project.id, status: 'completed', coverage: 'COMPLETE' } }),
+      first.prisma.scan.create({ data: { projectId: project.id, status: 'queued' } })
+    ]);
+
+    await expect(cancelScan(first.prisma, completed.id)).resolves.toMatchObject({ kind: 'already_terminal', scanId: completed.id, status: 'completed' });
+    await expect(cancelScan(first.prisma, active.id)).resolves.toMatchObject({ kind: 'missing_dispatch', scanId: active.id, status: 'queued' });
+    await expect(cancelScan(first.prisma, 'cmissing000000000000000000000')).resolves.toMatchObject({ kind: 'not_found' });
   });
 
   it('terminalizes an abandoned third run after its DB-time lease expires and never grants a fourth run', async () => {

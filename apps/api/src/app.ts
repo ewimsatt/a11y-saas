@@ -70,7 +70,7 @@ export async function createApp(config: RuntimeConfig, options: CreateAppOptions
       import('./routes/reports')
     ]);
     await app.register(projects.projectRoutes);
-    await app.register(scans.scanRoutes);
+    await app.register(scans.scanRoutes, { allowedOrigins: config.allowedOrigins });
     await app.register(issues.issueRoutes);
     await app.register(reports.reportRoutes);
   }

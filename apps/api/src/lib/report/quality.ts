@@ -147,6 +147,7 @@ function jsonMetadata(value: unknown | null): string {
 export function buildFindingsCsv(data: {
   project: { name: string };
   scan: { id: string; status: string; coverage: string };
+  coverage?: { requestedPages: number; analyzedPages: number; failedPages: number; pendingPages: number };
   generatedAt: Date;
   findings: FindingForQuality[];
 }): string {
@@ -159,7 +160,12 @@ export function buildFindingsCsv(data: {
     'project',
     'scan_id',
     'scan_status',
+    'report_disposition',
     'coverage',
+    'requested_pages',
+    'analyzed_pages',
+    'failed_pages',
+    'pending_pages',
     'severity',
     'finding_status',
     'rule_id',
@@ -169,8 +175,25 @@ export function buildFindingsCsv(data: {
     'message',
     'failure_summary',
     'dom_snippet',
-    'generated_at'
+    'generated_at',
+    'record_type'
   ];
+  const metadata = data.scan.status === 'cancelled'
+    ? [[
+        '', '', '', '', '',
+        data.project.name,
+        data.scan.id,
+        data.scan.status,
+        'cancelled / provisional / ungraded',
+        data.scan.coverage,
+        data.coverage?.requestedPages ?? '',
+        data.coverage?.analyzedPages ?? '',
+        data.coverage?.failedPages ?? '',
+        data.coverage?.pendingPages ?? '',
+        '', '', '', '', '', '', '', '', '', '',
+        'scan_metadata'
+      ].map(csvCell).join(',')]
+    : [];
   const rows = data.findings.map((finding) =>
     [
       finding.id,
@@ -181,7 +204,9 @@ export function buildFindingsCsv(data: {
       data.project.name,
       data.scan.id,
       data.scan.status,
+      data.scan.status === 'cancelled' ? 'cancelled / provisional / ungraded' : 'recorded findings export',
       data.scan.coverage,
+      '', '', '', '',
       finding.severity,
       finding.status,
       finding.ruleId,
@@ -191,10 +216,11 @@ export function buildFindingsCsv(data: {
       finding.message,
       finding.failureSummary,
       finding.domSnippet,
-      data.generatedAt.toISOString()
+      data.generatedAt.toISOString(),
+      'finding'
     ]
       .map(csvCell)
       .join(',')
   );
-  return [header.join(','), ...rows].join('\n');
+  return [header.join(','), ...metadata, ...rows].join('\n');
 }

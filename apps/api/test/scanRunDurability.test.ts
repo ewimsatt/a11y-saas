@@ -8,14 +8,17 @@ const mocks = vi.hoisted(() => ({
   pageCreateMany: vi.fn(),
   dispatchCreate: vi.fn(),
   transaction: vi.fn(),
-  dispatchScan: vi.fn()
+  dispatchScan: vi.fn(),
+  cancelScan: vi.fn(),
+  pageGroupBy: vi.fn()
 }));
 
 vi.mock('@a11y/db', () => ({
+  cancelScan: mocks.cancelScan,
   prisma: {
     project: { findUnique: mocks.projectFindUnique },
     scan: { findUnique: mocks.scanFindUnique, create: mocks.scanCreate },
-    page: { createMany: mocks.pageCreateMany },
+    page: { createMany: mocks.pageCreateMany, groupBy: mocks.pageGroupBy },
     scanDispatch: { create: mocks.dispatchCreate },
     $transaction: mocks.transaction
   }
@@ -44,6 +47,8 @@ describe('durable scan-run intake', () => {
       scanDispatch: { create: mocks.dispatchCreate }
     }));
     mocks.dispatchScan.mockResolvedValue(true);
+    mocks.cancelScan.mockResolvedValue({ kind: 'cancelled', scanId: 'scan-1', status: 'cancelled', coverage: 'FAILED', cancelledAt: new Date('2026-11-27T00:00:00.000Z'), stage: 'CRAWL', generation: 0, jobId: 'scan-1-crawl-0' });
+    mocks.pageGroupBy.mockResolvedValue([{ outcome: 'FAILED', _count: { _all: 1 } }]);
     app = Fastify();
     await app.register(scanRoutes);
   });
@@ -199,5 +204,57 @@ describe('durable scan-run intake', () => {
 
     expect(response.statusCode).toBe(409);
     expect(mocks.transaction).not.toHaveBeenCalled();
+  });
+
+  it('returns the durable cancellation result without depending on Redis', async () => {
+    const response = await app.inject({ method: 'POST', url: '/scans/scan-1/cancel', headers: { 'content-type': 'application/json' }, payload: {} });
+    expect(response.statusCode).toBe(200);
+    expect(response.json()).toMatchObject({ scanId: 'scan-1', status: 'cancelled', coverage: 'FAILED', counts: { analyzed: 0, failed: 1, pending: 0 } });
+    expect(mocks.cancelScan).toHaveBeenCalledWith(expect.anything(), 'scan-1');
+  });
+
+  it('rejects a simple text request and a foreign Origin before cancellation can mutate state', async () => {
+    const textPlain = await app.inject({
+      method: 'POST',
+      url: '/scans/scan-1/cancel',
+      headers: { 'content-type': 'text/plain' },
+      payload: '{}'
+    });
+    const foreignOrigin = await app.inject({
+      method: 'POST',
+      url: '/scans/scan-1/cancel',
+      headers: { 'content-type': 'application/json', origin: 'https://attacker.test' },
+      payload: {}
+    });
+
+    expect(textPlain.statusCode).toBe(415);
+    expect(foreignOrigin.statusCode).toBe(403);
+    expect(mocks.cancelScan).not.toHaveBeenCalled();
+  });
+
+  it('allows configured same-origin JSON cancellation', async () => {
+    const response = await app.inject({
+      method: 'POST',
+      url: '/scans/scan-1/cancel',
+      headers: { 'content-type': 'application/json', origin: 'http://localhost:3010' },
+      payload: {}
+    });
+
+    expect(response.statusCode).toBe(200);
+    expect(mocks.cancelScan).toHaveBeenCalledWith(expect.anything(), 'scan-1');
+  });
+
+  it('refuses completed or failed cancellation without a mutation', async () => {
+    mocks.cancelScan.mockResolvedValueOnce({ kind: 'already_terminal', scanId: 'scan-1', status: 'completed' });
+    const response = await app.inject({ method: 'POST', url: '/scans/scan-1/cancel', payload: {} });
+    expect(response.statusCode).toBe(409);
+    expect(response.json()).toMatchObject({ scanId: 'scan-1', status: 'completed' });
+    expect(mocks.pageGroupBy).not.toHaveBeenCalled();
+  });
+
+  it('returns 404 for an unknown cancellation target', async () => {
+    mocks.cancelScan.mockResolvedValueOnce({ kind: 'not_found', scanId: 'missing' });
+    const response = await app.inject({ method: 'POST', url: '/scans/missing/cancel', payload: {} });
+    expect(response.statusCode).toBe(404);
   });
 });
