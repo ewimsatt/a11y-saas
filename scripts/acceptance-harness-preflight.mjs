@@ -70,6 +70,12 @@ test('cancellation acceptance proves an exact queued job, deterministic acknowle
   assert.doesNotMatch(script, /sleep 2/)
 })
 
+test('missing-browser flow starts only the stopped worker, not its stopped browser dependency', () => {
+  assert.match(script, /MISSING_BROWSER_SCAN=\$\(run_scan "\$PARTIAL_PROJECT"\)\nstart_owned_worker\nMISSING_BROWSER=/)
+  assert.match(script, /start_owned_worker\(\) \{\n  local worker\n  worker=\$\(compose ps -a -q worker\)\n  \[ -n "\$worker" \]\n  docker start "\$worker"\n\}/)
+  assert.doesNotMatch(script, /MISSING_BROWSER_SCAN=\$\(run_scan "\$PARTIAL_PROJECT"\)\ncompose start worker/)
+})
+
 test('cancellation reports use real-service zero and some analyzed acceptance verticals', () => {
   assert.match(script, /CANCELLATION_SOME_PROJECT/)
   assert.match(script, /cancellation some-ready "\$CANCELLATION_SOME_SCAN"/)

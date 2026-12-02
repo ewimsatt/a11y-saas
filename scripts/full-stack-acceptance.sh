@@ -15,6 +15,15 @@ compose() {
   docker compose -p "$PROJECT" -f scripts/acceptance-compose.yml "$@"
 }
 
+# `docker compose start worker` also starts its stopped `browser` dependency.
+# The missing-browser case needs the existing disposable worker container alone.
+start_owned_worker() {
+  local worker
+  worker=$(compose ps -a -q worker)
+  [ -n "$worker" ]
+  docker start "$worker"
+}
+
 cleanup() {
   local code=$? cleanup_failed=0 leftovers='' containers='' networks='' volumes=''
   if ! BULLMQ_PREFIX="$BULLMQ_PREFIX" PLAYWRIGHT_WS_TOKEN="$PLAYWRIGHT_WS_TOKEN" ACCEPTANCE_EVIDENCE_DIR="$EVIDENCE_DIR" \
@@ -214,7 +223,7 @@ atomic_evidence assert-stable "$ATOMIC_FAULTED_SCAN" "$REPAIRED_SNAPSHOT"
 
 compose stop worker browser
 MISSING_BROWSER_SCAN=$(run_scan "$PARTIAL_PROJECT")
-compose start worker
+start_owned_worker
 MISSING_BROWSER=$(poll "$MISSING_BROWSER_SCAN")
 MISSING_REPORT=$(api GET "/scans/$MISSING_BROWSER_SCAN/report?format=html")
 node - "$MISSING_BROWSER" "$MISSING_REPORT" <<'NODE'
