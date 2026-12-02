@@ -10,6 +10,7 @@ EVIDENCE_DIR="$LOG_DIR/evidence"
 BULLMQ_PREFIX="a11y-acceptance-${PROJECT}"
 FIXTURE_ORIGIN="http://allowed.test"
 PLAYWRIGHT_WS_TOKEN=$(node -e "process.stdout.write(require('crypto').randomBytes(24).toString('hex'))")
+PDF_RENDERER_TOKEN=$(node -e "process.stdout.write(require('crypto').randomBytes(32).toString('base64url'))")
 
 compose() {
   docker compose -p "$PROJECT" -f scripts/acceptance-compose.yml "$@"
@@ -71,7 +72,7 @@ mkdir -p "$EVIDENCE_DIR"
 # The disposable worker runs as the image's non-root node user. The harness
 # owner keeps deletion rights over evidence directories it created in CI.
 chmod 0777 "$EVIDENCE_DIR"
-export BULLMQ_PREFIX FIXTURE_ORIGIN EVIDENCE_DIR PLAYWRIGHT_WS_TOKEN
+export BULLMQ_PREFIX FIXTURE_ORIGIN EVIDENCE_DIR PLAYWRIGHT_WS_TOKEN PDF_RENDERER_TOKEN
 export ACCEPTANCE_EVIDENCE_DIR="$EVIDENCE_DIR"
 printf 'acceptance project=%s\n' "$PROJECT"
 node --test scripts/acceptance-harness-preflight.mjs

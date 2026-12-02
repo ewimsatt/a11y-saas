@@ -62,6 +62,15 @@ test('acceptance harness drives its loopback-only API from the disposable API co
   assert.match(script, /compose exec -T api/)
 })
 
+test('acceptance reports use the isolated PDF renderer instead of a scanner browser dependency', () => {
+  assert.match(compose, /PDF_RENDERER_URL:\s*http:\/\/pdf-renderer:3002\/render/)
+  assert.match(compose, /PDF_RENDERER_TOKEN:\s*\$\{PDF_RENDERER_TOKEN\}/)
+  assert.match(compose, /^\s{2}pdf-renderer:\n/m)
+  assert.match(compose, /context:\s*\.\.\/infra\/pdf-renderer/)
+  assert.match(compose, /pdf-renderer:\n\s+condition:\s+service_healthy/)
+  assert.match(compose, /^\s{2}pdf_control:\s*\{\s*internal:\s*true\s*\}/m)
+})
+
 test('cancellation acceptance proves an exact queued job, deterministic acknowledgement, and ordered Redis outage', () => {
   assert.match(script, /compose stop worker browser/)
   assert.match(script, /cancellation queued "\$CANCELLATION_SCAN"/)
