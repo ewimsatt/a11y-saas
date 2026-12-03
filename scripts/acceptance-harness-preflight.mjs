@@ -98,6 +98,12 @@ test('cancellation acknowledgement requires the exact retained job to complete',
   assert.doesNotMatch(cancellation, /if \(!job \|\| \['completed', 'failed'\]\.includes/)
 })
 
+test('some-analyzed cancellation reads its stale delivery from the dispatch stage queue', () => {
+  assert.match(cancellation, /const queueName = QUEUES\[dispatch\.stage\.toLowerCase\(\) as keyof typeof QUEUES\];/)
+  assert.match(cancellation, /assert\.ok\(queueName, `some-analyzed dispatch stage \$\{dispatch\.stage\} must map to a BullMQ queue`\);/)
+  assert.match(cancellation, /const queue = new Queue\(queueName, \{ connection,/)
+});
+
 test('some-analyzed cancellation proves the fixture hold was requested before cancellation and releases that waiter afterwards', () => {
   assert.match(fixture, /__acceptance\/hold-state/)
   assert.match(fixture, /holdWaiters/)

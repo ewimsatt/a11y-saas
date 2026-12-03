@@ -307,18 +307,22 @@ async function assertSomeReady() {
 async function assertSomeReports() {
   assert.ok(expectedSnapshot, 'some-analyzed report check requires the pre-cancellation evidence snapshot');
   const connection = new Redis(process.env.REDIS_URL ?? 'redis://redis:6379', { maxRetriesPerRequest: null });
-  const queue = new Queue(QUEUES.crawl, { connection, ...(process.env.BULLMQ_PREFIX ? { prefix: process.env.BULLMQ_PREFIX } : {}) });
   try {
     const dispatch = await prisma.scan.findUniqueOrThrow({ where: { id: scanId }, include: { dispatch: true } }).then((scan) => scan.dispatch);
     assert.ok(dispatch, 'some-analyzed scan must retain its exact dispatch job');
-    for (let attempt = 0; attempt < 60; attempt += 1) {
-      const job = await queue.getJob(dispatch.jobId);
-      assert.ok(job, `some-analyzed stale delivery ${dispatch.jobId} must remain retained`);
-      if (await job.getState() === 'completed') break;
-      await new Promise((resolve) => setTimeout(resolve, 250));
-      if (attempt === 59) throw new Error(`some-analyzed stale delivery ${dispatch.jobId} did not settle as completed`);
-    }
-  } finally { await queue.close(); await connection.quit(); }
+    const queueName = QUEUES[dispatch.stage.toLowerCase() as keyof typeof QUEUES];
+    assert.ok(queueName, `some-analyzed dispatch stage ${dispatch.stage} must map to a BullMQ queue`);
+    const queue = new Queue(queueName, { connection, ...(process.env.BULLMQ_PREFIX ? { prefix: process.env.BULLMQ_PREFIX } : {}) });
+    try {
+      for (let attempt = 0; attempt < 60; attempt += 1) {
+        const job = await queue.getJob(dispatch.jobId);
+        assert.ok(job, `some-analyzed stale delivery ${dispatch.jobId} must remain retained`);
+        if (await job.getState() === 'completed') break;
+        await new Promise((resolve) => setTimeout(resolve, 250));
+        if (attempt === 59) throw new Error(`some-analyzed stale delivery ${dispatch.jobId} did not settle as completed`);
+      }
+    } finally { await queue.close(); }
+  } finally { await connection.quit(); }
   const before = JSON.parse(expectedSnapshot) as { analyzedIds: string[]; findingIds: string[]; evidenceIds: string[] };
   const scan = await prisma.scan.findUniqueOrThrow({ where: { id: scanId }, include: { pages: true, dispatch: true, findings: { include: { evidence: true } } } });
   assert.equal(scan.status, 'cancelled');
