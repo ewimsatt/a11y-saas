@@ -166,7 +166,9 @@ describe('report-quality helpers', () => {
 
     expect(header).toContain('record_type');
     expect(metadata).toBeDefined();
+    expect(header).toContain('report_notice');
     expect(metadata).toContain('cancelled / provisional / ungraded');
+    expect(metadata).toContain('No final assessment or comparison is issued.');
     expect(metadata).toContain('PARTIAL');
     expect(metadata).toContain(String(analyzed));
     expect(metadata).toContain(String(failed));
