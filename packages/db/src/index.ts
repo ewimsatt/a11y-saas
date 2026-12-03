@@ -3,6 +3,7 @@ import { PrismaClient } from '../generated/prisma/client.ts';
 export { ensureClaimedStageTransport, reconcileExactEnqueuedTransport } from './stageTransport.ts';
 
 export {
+  cancelScan,
   canonicalizeTerminalStageDispatches,
   claimNextStageDispatch,
   finalizeStageDispatchEnqueueFailure,
@@ -19,6 +20,7 @@ export {
   terminalizeAbandonedStageRun
 } from './stageDispatchLedger.ts';
 export type {
+  CancelScanResult,
   ClaimedStageDispatch,
   StageDispatchClaimOptions,
   StageDispatchFailureFinalization,

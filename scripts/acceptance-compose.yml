@@ -46,6 +46,8 @@ services:
       FIXTURE_ORIGIN: http://allowed.test
       HOST: 127.0.0.1
       PORT: "3001"
+      PDF_RENDERER_URL: http://pdf-renderer:3002/render
+      PDF_RENDERER_TOKEN: ${PDF_RENDERER_TOKEN}
     volumes:
       - ${ACCEPTANCE_EVIDENCE_DIR}:/evidence
       - ./:/acceptance:ro
@@ -54,12 +56,41 @@ services:
         condition: service_completed_successfully
       redis:
         condition: service_healthy
+      pdf-renderer:
+        condition: service_healthy
     healthcheck:
       test: ["CMD-SHELL", "node -e \"fetch('http://127.0.0.1:3001/healthz').then(r => process.exit(r.ok ? 0 : 1)).catch(() => process.exit(1))\""]
       interval: 2s
       timeout: 3s
       retries: 30
-    networks: [app_internal]
+    networks: [app_internal, pdf_control]
+
+  pdf-renderer:
+    build:
+      context: ../infra/pdf-renderer
+    environment:
+      PDF_RENDERER_TOKEN: ${PDF_RENDERER_TOKEN}
+      PDF_RENDER_MAX_HTML_BYTES: "8388608"
+      PDF_RENDER_MAX_PDF_BYTES: "25000000"
+      PDF_RENDER_TIMEOUT_MS: "15000"
+    read_only: true
+    tmpfs: ["/tmp", "/home/pwuser"]
+    security_opt:
+      - no-new-privileges:true
+      - seccomp:../infra/playwright/seccomp_profile.json
+    cap_drop: ["ALL"]
+    cap_add: ["SYS_CHROOT"]
+    pids_limit: 512
+    mem_limit: 1g
+    cpus: 2.0
+    shm_size: 256m
+    healthcheck:
+      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:3002/healthz').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"]
+      interval: 2s
+      timeout: 3s
+      retries: 15
+    networks: [pdf_control]
+    user: pwuser
 
   worker:
     build:
@@ -155,6 +186,7 @@ services:
 
 networks:
   app_internal: { internal: true }
+  pdf_control: { internal: true }
   browser_control: { internal: true }
   scanner_egress:
     driver: bridge

@@ -36,6 +36,7 @@ export type ScanMinAggregateOutputType = {
   discoveryTruncated: boolean | null
   startedAt: Date | null
   completedAt: Date | null
+  cancelledAt: Date | null
   updatedAt: Date | null
 }
 
@@ -51,6 +52,7 @@ export type ScanMaxAggregateOutputType = {
   discoveryTruncated: boolean | null
   startedAt: Date | null
   completedAt: Date | null
+  cancelledAt: Date | null
   updatedAt: Date | null
 }
 
@@ -66,6 +68,7 @@ export type ScanCountAggregateOutputType = {
   discoveryTruncated: number
   startedAt: number
   completedAt: number
+  cancelledAt: number
   updatedAt: number
   _all: number
 }
@@ -83,6 +86,7 @@ export type ScanMinAggregateInputType = {
   discoveryTruncated?: true
   startedAt?: true
   completedAt?: true
+  cancelledAt?: true
   updatedAt?: true
 }
 
@@ -98,6 +102,7 @@ export type ScanMaxAggregateInputType = {
   discoveryTruncated?: true
   startedAt?: true
   completedAt?: true
+  cancelledAt?: true
   updatedAt?: true
 }
 
@@ -113,6 +118,7 @@ export type ScanCountAggregateInputType = {
   discoveryTruncated?: true
   startedAt?: true
   completedAt?: true
+  cancelledAt?: true
   updatedAt?: true
   _all?: true
 }
@@ -201,6 +207,7 @@ export type ScanGroupByOutputType = {
   discoveryTruncated: boolean
   startedAt: Date | null
   completedAt: Date | null
+  cancelledAt: Date | null
   updatedAt: Date
   _count: ScanCountAggregateOutputType | null
   _min: ScanMinAggregateOutputType | null
@@ -237,6 +244,7 @@ export type ScanWhereInput = {
   discoveryTruncated?: Prisma.BoolFilter<"Scan"> | boolean
   startedAt?: Prisma.DateTimeNullableFilter<"Scan"> | Date | string | null
   completedAt?: Prisma.DateTimeNullableFilter<"Scan"> | Date | string | null
+  cancelledAt?: Prisma.DateTimeNullableFilter<"Scan"> | Date | string | null
   updatedAt?: Prisma.DateTimeFilter<"Scan"> | Date | string
   pages?: Prisma.PageListRelationFilter
   findings?: Prisma.FindingListRelationFilter
@@ -256,6 +264,7 @@ export type ScanOrderByWithRelationInput = {
   discoveryTruncated?: Prisma.SortOrder
   startedAt?: Prisma.SortOrderInput | Prisma.SortOrder
   completedAt?: Prisma.SortOrderInput | Prisma.SortOrder
+  cancelledAt?: Prisma.SortOrderInput | Prisma.SortOrder
   updatedAt?: Prisma.SortOrder
   pages?: Prisma.PageOrderByRelationAggregateInput
   findings?: Prisma.FindingOrderByRelationAggregateInput
@@ -278,6 +287,7 @@ export type ScanWhereUniqueInput = Prisma.AtLeast<{
   discoveryTruncated?: Prisma.BoolFilter<"Scan"> | boolean
   startedAt?: Prisma.DateTimeNullableFilter<"Scan"> | Date | string | null
   completedAt?: Prisma.DateTimeNullableFilter<"Scan"> | Date | string | null
+  cancelledAt?: Prisma.DateTimeNullableFilter<"Scan"> | Date | string | null
   updatedAt?: Prisma.DateTimeFilter<"Scan"> | Date | string
   pages?: Prisma.PageListRelationFilter
   findings?: Prisma.FindingListRelationFilter
@@ -297,6 +307,7 @@ export type ScanOrderByWithAggregationInput = {
   discoveryTruncated?: Prisma.SortOrder
   startedAt?: Prisma.SortOrderInput | Prisma.SortOrder
   completedAt?: Prisma.SortOrderInput | Prisma.SortOrder
+  cancelledAt?: Prisma.SortOrderInput | Prisma.SortOrder
   updatedAt?: Prisma.SortOrder
   _count?: Prisma.ScanCountOrderByAggregateInput
   _max?: Prisma.ScanMaxOrderByAggregateInput
@@ -318,6 +329,7 @@ export type ScanScalarWhereWithAggregatesInput = {
   discoveryTruncated?: Prisma.BoolWithAggregatesFilter<"Scan"> | boolean
   startedAt?: Prisma.DateTimeNullableWithAggregatesFilter<"Scan"> | Date | string | null
   completedAt?: Prisma.DateTimeNullableWithAggregatesFilter<"Scan"> | Date | string | null
+  cancelledAt?: Prisma.DateTimeNullableWithAggregatesFilter<"Scan"> | Date | string | null
   updatedAt?: Prisma.DateTimeWithAggregatesFilter<"Scan"> | Date | string
 }
 
@@ -332,6 +344,7 @@ export type ScanCreateInput = {
   discoveryTruncated?: boolean
   startedAt?: Date | string | null
   completedAt?: Date | string | null
+  cancelledAt?: Date | string | null
   updatedAt?: Date | string
   pages?: Prisma.PageCreateNestedManyWithoutScanInput
   findings?: Prisma.FindingCreateNestedManyWithoutScanInput
@@ -351,6 +364,7 @@ export type ScanUncheckedCreateInput = {
   discoveryTruncated?: boolean
   startedAt?: Date | string | null
   completedAt?: Date | string | null
+  cancelledAt?: Date | string | null
   updatedAt?: Date | string
   pages?: Prisma.PageUncheckedCreateNestedManyWithoutScanInput
   findings?: Prisma.FindingUncheckedCreateNestedManyWithoutScanInput
@@ -368,6 +382,7 @@ export type ScanUpdateInput = {
   discoveryTruncated?: Prisma.BoolFieldUpdateOperationsInput | boolean
   startedAt?: Prisma.NullableDateTimeFieldUpdateOperationsInput | Date | string | null
   completedAt?: Prisma.NullableDateTimeFieldUpdateOperationsInput | Date | string | null
+  cancelledAt?: Prisma.NullableDateTimeFieldUpdateOperationsInput | Date | string | null
   updatedAt?: Prisma.DateTimeFieldUpdateOperationsInput | Date | string
   pages?: Prisma.PageUpdateManyWithoutScanNestedInput
   findings?: Prisma.FindingUpdateManyWithoutScanNestedInput
@@ -387,6 +402,7 @@ export type ScanUncheckedUpdateInput = {
   discoveryTruncated?: Prisma.BoolFieldUpdateOperationsInput | boolean
   startedAt?: Prisma.NullableDateTimeFieldUpdateOperationsInput | Date | string | null
   completedAt?: Prisma.NullableDateTimeFieldUpdateOperationsInput | Date | string | null
+  cancelledAt?: Prisma.NullableDateTimeFieldUpdateOperationsInput | Date | string | null
   updatedAt?: Prisma.DateTimeFieldUpdateOperationsInput | Date | string
   pages?: Prisma.PageUncheckedUpdateManyWithoutScanNestedInput
   findings?: Prisma.FindingUncheckedUpdateManyWithoutScanNestedInput
@@ -405,6 +421,7 @@ export type ScanCreateManyInput = {
   discoveryTruncated?: boolean
   startedAt?: Date | string | null
   completedAt?: Date | string | null
+  cancelledAt?: Date | string | null
   updatedAt?: Date | string
 }
 
@@ -419,6 +436,7 @@ export type ScanUpdateManyMutationInput = {
   discoveryTruncated?: Prisma.BoolFieldUpdateOperationsInput | boolean
   startedAt?: Prisma.NullableDateTimeFieldUpdateOperationsInput | Date | string | null
   completedAt?: Prisma.NullableDateTimeFieldUpdateOperationsInput | Date | string | null
+  cancelledAt?: Prisma.NullableDateTimeFieldUpdateOperationsInput | Date | string | null
   updatedAt?: Prisma.DateTimeFieldUpdateOperationsInput | Date | string
 }
 
@@ -434,6 +452,7 @@ export type ScanUncheckedUpdateManyInput = {
   discoveryTruncated?: Prisma.BoolFieldUpdateOperationsInput | boolean
   startedAt?: Prisma.NullableDateTimeFieldUpdateOperationsInput | Date | string | null
   completedAt?: Prisma.NullableDateTimeFieldUpdateOperationsInput | Date | string | null
+  cancelledAt?: Prisma.NullableDateTimeFieldUpdateOperationsInput | Date | string | null
   updatedAt?: Prisma.DateTimeFieldUpdateOperationsInput | Date | string
 }
 
@@ -459,6 +478,7 @@ export type ScanCountOrderByAggregateInput = {
   discoveryTruncated?: Prisma.SortOrder
   startedAt?: Prisma.SortOrder
   completedAt?: Prisma.SortOrder
+  cancelledAt?: Prisma.SortOrder
   updatedAt?: Prisma.SortOrder
 }
 
@@ -474,6 +494,7 @@ export type ScanMaxOrderByAggregateInput = {
   discoveryTruncated?: Prisma.SortOrder
   startedAt?: Prisma.SortOrder
   completedAt?: Prisma.SortOrder
+  cancelledAt?: Prisma.SortOrder
   updatedAt?: Prisma.SortOrder
 }
 
@@ -489,6 +510,7 @@ export type ScanMinOrderByAggregateInput = {
   discoveryTruncated?: Prisma.SortOrder
   startedAt?: Prisma.SortOrder
   completedAt?: Prisma.SortOrder
+  cancelledAt?: Prisma.SortOrder
   updatedAt?: Prisma.SortOrder
 }
 
@@ -616,6 +638,7 @@ export type ScanCreateWithoutProjectInput = {
   discoveryTruncated?: boolean
   startedAt?: Date | string | null
   completedAt?: Date | string | null
+  cancelledAt?: Date | string | null
   updatedAt?: Date | string
   pages?: Prisma.PageCreateNestedManyWithoutScanInput
   findings?: Prisma.FindingCreateNestedManyWithoutScanInput
@@ -633,6 +656,7 @@ export type ScanUncheckedCreateWithoutProjectInput = {
   discoveryTruncated?: boolean
   startedAt?: Date | string | null
   completedAt?: Date | string | null
+  cancelledAt?: Date | string | null
   updatedAt?: Date | string
   pages?: Prisma.PageUncheckedCreateNestedManyWithoutScanInput
   findings?: Prisma.FindingUncheckedCreateNestedManyWithoutScanInput
@@ -680,6 +704,7 @@ export type ScanScalarWhereInput = {
   discoveryTruncated?: Prisma.BoolFilter<"Scan"> | boolean
   startedAt?: Prisma.DateTimeNullableFilter<"Scan"> | Date | string | null
   completedAt?: Prisma.DateTimeNullableFilter<"Scan"> | Date | string | null
+  cancelledAt?: Prisma.DateTimeNullableFilter<"Scan"> | Date | string | null
   updatedAt?: Prisma.DateTimeFilter<"Scan"> | Date | string
 }
 
@@ -694,6 +719,7 @@ export type ScanCreateWithoutDispatchInput = {
   discoveryTruncated?: boolean
   startedAt?: Date | string | null
   completedAt?: Date | string | null
+  cancelledAt?: Date | string | null
   updatedAt?: Date | string
   pages?: Prisma.PageCreateNestedManyWithoutScanInput
   findings?: Prisma.FindingCreateNestedManyWithoutScanInput
@@ -712,6 +738,7 @@ export type ScanUncheckedCreateWithoutDispatchInput = {
   discoveryTruncated?: boolean
   startedAt?: Date | string | null
   completedAt?: Date | string | null
+  cancelledAt?: Date | string | null
   updatedAt?: Date | string
   pages?: Prisma.PageUncheckedCreateNestedManyWithoutScanInput
   findings?: Prisma.FindingUncheckedCreateNestedManyWithoutScanInput
@@ -744,6 +771,7 @@ export type ScanUpdateWithoutDispatchInput = {
   discoveryTruncated?: Prisma.BoolFieldUpdateOperationsInput | boolean
   startedAt?: Prisma.NullableDateTimeFieldUpdateOperationsInput | Date | string | null
   completedAt?: Prisma.NullableDateTimeFieldUpdateOperationsInput | Date | string | null
+  cancelledAt?: Prisma.NullableDateTimeFieldUpdateOperationsInput | Date | string | null
   updatedAt?: Prisma.DateTimeFieldUpdateOperationsInput | Date | string
   pages?: Prisma.PageUpdateManyWithoutScanNestedInput
   findings?: Prisma.FindingUpdateManyWithoutScanNestedInput
@@ -762,6 +790,7 @@ export type ScanUncheckedUpdateWithoutDispatchInput = {
   discoveryTruncated?: Prisma.BoolFieldUpdateOperationsInput | boolean
   startedAt?: Prisma.NullableDateTimeFieldUpdateOperationsInput | Date | string | null
   completedAt?: Prisma.NullableDateTimeFieldUpdateOperationsInput | Date | string | null
+  cancelledAt?: Prisma.NullableDateTimeFieldUpdateOperationsInput | Date | string | null
   updatedAt?: Prisma.DateTimeFieldUpdateOperationsInput | Date | string
   pages?: Prisma.PageUncheckedUpdateManyWithoutScanNestedInput
   findings?: Prisma.FindingUncheckedUpdateManyWithoutScanNestedInput
@@ -778,6 +807,7 @@ export type ScanCreateWithoutPagesInput = {
   discoveryTruncated?: boolean
   startedAt?: Date | string | null
   completedAt?: Date | string | null
+  cancelledAt?: Date | string | null
   updatedAt?: Date | string
   findings?: Prisma.FindingCreateNestedManyWithoutScanInput
   dispatch?: Prisma.ScanDispatchCreateNestedOneWithoutScanInput
@@ -796,6 +826,7 @@ export type ScanUncheckedCreateWithoutPagesInput = {
   discoveryTruncated?: boolean
   startedAt?: Date | string | null
   completedAt?: Date | string | null
+  cancelledAt?: Date | string | null
   updatedAt?: Date | string
   findings?: Prisma.FindingUncheckedCreateNestedManyWithoutScanInput
   dispatch?: Prisma.ScanDispatchUncheckedCreateNestedOneWithoutScanInput
@@ -828,6 +859,7 @@ export type ScanUpdateWithoutPagesInput = {
   discoveryTruncated?: Prisma.BoolFieldUpdateOperationsInput | boolean
   startedAt?: Prisma.NullableDateTimeFieldUpdateOperationsInput | Date | string | null
   completedAt?: Prisma.NullableDateTimeFieldUpdateOperationsInput | Date | string | null
+  cancelledAt?: Prisma.NullableDateTimeFieldUpdateOperationsInput | Date | string | null
   updatedAt?: Prisma.DateTimeFieldUpdateOperationsInput | Date | string
   findings?: Prisma.FindingUpdateManyWithoutScanNestedInput
   dispatch?: Prisma.ScanDispatchUpdateOneWithoutScanNestedInput
@@ -846,6 +878,7 @@ export type ScanUncheckedUpdateWithoutPagesInput = {
   discoveryTruncated?: Prisma.BoolFieldUpdateOperationsInput | boolean
   startedAt?: Prisma.NullableDateTimeFieldUpdateOperationsInput | Date | string | null
   completedAt?: Prisma.NullableDateTimeFieldUpdateOperationsInput | Date | string | null
+  cancelledAt?: Prisma.NullableDateTimeFieldUpdateOperationsInput | Date | string | null
   updatedAt?: Prisma.DateTimeFieldUpdateOperationsInput | Date | string
   findings?: Prisma.FindingUncheckedUpdateManyWithoutScanNestedInput
   dispatch?: Prisma.ScanDispatchUncheckedUpdateOneWithoutScanNestedInput
@@ -862,6 +895,7 @@ export type ScanCreateWithoutFindingsInput = {
   discoveryTruncated?: boolean
   startedAt?: Date | string | null
   completedAt?: Date | string | null
+  cancelledAt?: Date | string | null
   updatedAt?: Date | string
   pages?: Prisma.PageCreateNestedManyWithoutScanInput
   dispatch?: Prisma.ScanDispatchCreateNestedOneWithoutScanInput
@@ -880,6 +914,7 @@ export type ScanUncheckedCreateWithoutFindingsInput = {
   discoveryTruncated?: boolean
   startedAt?: Date | string | null
   completedAt?: Date | string | null
+  cancelledAt?: Date | string | null
   updatedAt?: Date | string
   pages?: Prisma.PageUncheckedCreateNestedManyWithoutScanInput
   dispatch?: Prisma.ScanDispatchUncheckedCreateNestedOneWithoutScanInput
@@ -912,6 +947,7 @@ export type ScanUpdateWithoutFindingsInput = {
   discoveryTruncated?: Prisma.BoolFieldUpdateOperationsInput | boolean
   startedAt?: Prisma.NullableDateTimeFieldUpdateOperationsInput | Date | string | null
   completedAt?: Prisma.NullableDateTimeFieldUpdateOperationsInput | Date | string | null
+  cancelledAt?: Prisma.NullableDateTimeFieldUpdateOperationsInput | Date | string | null
   updatedAt?: Prisma.DateTimeFieldUpdateOperationsInput | Date | string
   pages?: Prisma.PageUpdateManyWithoutScanNestedInput
   dispatch?: Prisma.ScanDispatchUpdateOneWithoutScanNestedInput
@@ -930,6 +966,7 @@ export type ScanUncheckedUpdateWithoutFindingsInput = {
   discoveryTruncated?: Prisma.BoolFieldUpdateOperationsInput | boolean
   startedAt?: Prisma.NullableDateTimeFieldUpdateOperationsInput | Date | string | null
   completedAt?: Prisma.NullableDateTimeFieldUpdateOperationsInput | Date | string | null
+  cancelledAt?: Prisma.NullableDateTimeFieldUpdateOperationsInput | Date | string | null
   updatedAt?: Prisma.DateTimeFieldUpdateOperationsInput | Date | string
   pages?: Prisma.PageUncheckedUpdateManyWithoutScanNestedInput
   dispatch?: Prisma.ScanDispatchUncheckedUpdateOneWithoutScanNestedInput
@@ -946,6 +983,7 @@ export type ScanCreateManyProjectInput = {
   discoveryTruncated?: boolean
   startedAt?: Date | string | null
   completedAt?: Date | string | null
+  cancelledAt?: Date | string | null
   updatedAt?: Date | string
 }
 
@@ -960,6 +998,7 @@ export type ScanUpdateWithoutProjectInput = {
   discoveryTruncated?: Prisma.BoolFieldUpdateOperationsInput | boolean
   startedAt?: Prisma.NullableDateTimeFieldUpdateOperationsInput | Date | string | null
   completedAt?: Prisma.NullableDateTimeFieldUpdateOperationsInput | Date | string | null
+  cancelledAt?: Prisma.NullableDateTimeFieldUpdateOperationsInput | Date | string | null
   updatedAt?: Prisma.DateTimeFieldUpdateOperationsInput | Date | string
   pages?: Prisma.PageUpdateManyWithoutScanNestedInput
   findings?: Prisma.FindingUpdateManyWithoutScanNestedInput
@@ -977,6 +1016,7 @@ export type ScanUncheckedUpdateWithoutProjectInput = {
   discoveryTruncated?: Prisma.BoolFieldUpdateOperationsInput | boolean
   startedAt?: Prisma.NullableDateTimeFieldUpdateOperationsInput | Date | string | null
   completedAt?: Prisma.NullableDateTimeFieldUpdateOperationsInput | Date | string | null
+  cancelledAt?: Prisma.NullableDateTimeFieldUpdateOperationsInput | Date | string | null
   updatedAt?: Prisma.DateTimeFieldUpdateOperationsInput | Date | string
   pages?: Prisma.PageUncheckedUpdateManyWithoutScanNestedInput
   findings?: Prisma.FindingUncheckedUpdateManyWithoutScanNestedInput
@@ -994,6 +1034,7 @@ export type ScanUncheckedUpdateManyWithoutProjectInput = {
   discoveryTruncated?: Prisma.BoolFieldUpdateOperationsInput | boolean
   startedAt?: Prisma.NullableDateTimeFieldUpdateOperationsInput | Date | string | null
   completedAt?: Prisma.NullableDateTimeFieldUpdateOperationsInput | Date | string | null
+  cancelledAt?: Prisma.NullableDateTimeFieldUpdateOperationsInput | Date | string | null
   updatedAt?: Prisma.DateTimeFieldUpdateOperationsInput | Date | string
 }
 
@@ -1049,6 +1090,7 @@ export type ScanSelect<ExtArgs extends runtime.Types.Extensions.InternalArgs = r
   discoveryTruncated?: boolean
   startedAt?: boolean
   completedAt?: boolean
+  cancelledAt?: boolean
   updatedAt?: boolean
   pages?: boolean | Prisma.Scan$pagesArgs<ExtArgs>
   findings?: boolean | Prisma.Scan$findingsArgs<ExtArgs>
@@ -1069,6 +1111,7 @@ export type ScanSelectCreateManyAndReturn<ExtArgs extends runtime.Types.Extensio
   discoveryTruncated?: boolean
   startedAt?: boolean
   completedAt?: boolean
+  cancelledAt?: boolean
   updatedAt?: boolean
   project?: boolean | Prisma.ProjectDefaultArgs<ExtArgs>
 }, ExtArgs["result"]["scan"]>
@@ -1085,6 +1128,7 @@ export type ScanSelectUpdateManyAndReturn<ExtArgs extends runtime.Types.Extensio
   discoveryTruncated?: boolean
   startedAt?: boolean
   completedAt?: boolean
+  cancelledAt?: boolean
   updatedAt?: boolean
   project?: boolean | Prisma.ProjectDefaultArgs<ExtArgs>
 }, ExtArgs["result"]["scan"]>
@@ -1101,10 +1145,11 @@ export type ScanSelectScalar = {
   discoveryTruncated?: boolean
   startedAt?: boolean
   completedAt?: boolean
+  cancelledAt?: boolean
   updatedAt?: boolean
 }
 
-export type ScanOmit<ExtArgs extends runtime.Types.Extensions.InternalArgs = runtime.Types.Extensions.DefaultArgs> = runtime.Types.Extensions.GetOmit<"id" | "projectId" | "status" | "coverage" | "requestKey" | "requestDigest" | "discoveryEnabled" | "discoveryState" | "discoveryTruncated" | "startedAt" | "completedAt" | "updatedAt", ExtArgs["result"]["scan"]>
+export type ScanOmit<ExtArgs extends runtime.Types.Extensions.InternalArgs = runtime.Types.Extensions.DefaultArgs> = runtime.Types.Extensions.GetOmit<"id" | "projectId" | "status" | "coverage" | "requestKey" | "requestDigest" | "discoveryEnabled" | "discoveryState" | "discoveryTruncated" | "startedAt" | "completedAt" | "cancelledAt" | "updatedAt", ExtArgs["result"]["scan"]>
 export type ScanInclude<ExtArgs extends runtime.Types.Extensions.InternalArgs = runtime.Types.Extensions.DefaultArgs> = {
   pages?: boolean | Prisma.Scan$pagesArgs<ExtArgs>
   findings?: boolean | Prisma.Scan$findingsArgs<ExtArgs>
@@ -1139,6 +1184,7 @@ export type $ScanPayload<ExtArgs extends runtime.Types.Extensions.InternalArgs =
     discoveryTruncated: boolean
     startedAt: Date | null
     completedAt: Date | null
+    cancelledAt: Date | null
     updatedAt: Date
   }, ExtArgs["result"]["scan"]>
   composites: {}
@@ -1578,6 +1624,7 @@ export interface ScanFieldRefs {
   readonly discoveryTruncated: Prisma.FieldRef<"Scan", 'Boolean'>
   readonly startedAt: Prisma.FieldRef<"Scan", 'DateTime'>
   readonly completedAt: Prisma.FieldRef<"Scan", 'DateTime'>
+  readonly cancelledAt: Prisma.FieldRef<"Scan", 'DateTime'>
   readonly updatedAt: Prisma.FieldRef<"Scan", 'DateTime'>
 }
     

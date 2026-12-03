@@ -989,6 +989,7 @@ export const ScanScalarFieldEnum = {
   discoveryTruncated: 'discoveryTruncated',
   startedAt: 'startedAt',
   completedAt: 'completedAt',
+  cancelledAt: 'cancelledAt',
   updatedAt: 'updatedAt'
 } as const
 

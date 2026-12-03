@@ -1,6 +1,6 @@
 import { createHash } from 'node:crypto';
 import { FastifyInstance } from 'fastify';
-import { prisma } from '@a11y/db';
+import { cancelScan, prisma } from '@a11y/db';
 import { z } from 'zod';
 import { checkScanTargetUrl, canonicalUrlIdentity, publicFailureReason } from '@a11y/shared';
 import { errorMessage } from '../lib/errors';
@@ -40,7 +40,18 @@ function isUniqueViolation(error: unknown): boolean {
   return typeof error === 'object' && error !== null && 'code' in error && error.code === 'P2002';
 }
 
-export async function scanRoutes(app: FastifyInstance) {
+const DEFAULT_ALLOWED_ORIGINS = ['http://localhost:3010', 'http://127.0.0.1:3010'];
+
+type ScanRouteOptions = {
+  allowedOrigins?: string[];
+};
+
+function requestContentTypeIsJson(contentType: string | undefined): boolean {
+  return contentType?.split(';', 1)[0]?.trim().toLowerCase() === 'application/json';
+}
+
+export async function scanRoutes(app: FastifyInstance, options: ScanRouteOptions = {}) {
+  const allowedOrigins = new Set(options.allowedOrigins ?? DEFAULT_ALLOWED_ORIGINS);
   app.post('/scans/:projectId/run', async (req, reply) => {
     const { projectId } = req.params as { projectId: string };
     const project = await prisma.project.findUnique({ where: { id: projectId } });
@@ -102,6 +113,32 @@ export async function scanRoutes(app: FastifyInstance) {
       req.log.warn({ err: error }, 'scan creation failed');
       return reply.code(400).send({ error: errorMessage(error) });
     }
+  });
+
+  app.post('/scans/:id/cancel', async (req, reply) => {
+    const { id } = req.params as { id: string };
+    if (!requestContentTypeIsJson(req.headers['content-type'])) {
+      return reply.code(415).send({ error: 'Cancellation requests must use application/json' });
+    }
+    const origin = req.headers.origin;
+    if (origin && !allowedOrigins.has(origin)) {
+      return reply.code(403).send({ error: 'Cancellation origin is not allowed' });
+    }
+    const result = await cancelScan(prisma, id);
+    if (result.kind !== 'cancelled') {
+      if (result.kind === 'not_found') return reply.code(404).send({ error: 'Scan not found' });
+      if (result.kind === 'already_terminal') return reply.code(409).send({ scanId: id, status: result.status, error: 'Completed or failed scans cannot be cancelled' });
+      return reply.code(409).send({ scanId: id, status: result.status, error: 'Scan dispatch state is unavailable; cancellation was not applied' });
+    }
+    const pages = await prisma.page.groupBy({ by: ['outcome'], where: { scanId: id }, _count: { _all: true } });
+    const count = (outcome: 'PENDING' | 'ANALYZED' | 'FAILED') => pages.find((page) => page.outcome === outcome)?._count._all ?? 0;
+    return reply.code(200).send({
+      scanId: result.scanId,
+      status: result.status,
+      coverage: result.coverage,
+      cancelledAt: result.cancelledAt,
+      counts: { analyzed: count('ANALYZED'), failed: count('FAILED'), pending: count('PENDING') }
+    });
   });
 
   app.get('/projects/:projectId/scans', async (req, reply) => {

@@ -35,6 +35,7 @@ async function scenario(name, test, viewport) {
   const holds = new Map()
   const seen = new Map()
   const calls = []
+  let cancelled = false
   const hold = (key) => {
     const barrier = deferred()
     holds.set(key, barrier)
@@ -60,10 +61,11 @@ async function scenario(name, test, viewport) {
     await holds.get(key)?.promise
     let data = {}
     if (path === '/projects') data = [{ id: 'pa', name: 'Project A', baseUrl: 'https://a.example' }, { id: 'pb', name: 'Project B', baseUrl: 'https://b.example' }, { id: 'pc', name: 'Project C', baseUrl: 'https://c.example' }]
-    else if (path === '/projects/pa/scans') data = { scans: [{ id: 'sa', status: 'completed' }] }
+    else if (path === '/projects/pa/scans') data = { scans: [{ id: 'sa', status: cancelled ? 'cancelled' : 'analyzing', coverage: cancelled ? 'PARTIAL' : 'PENDING' }] }
     else if (path === '/projects/pb/scans') data = { scans: [{ id: 'sb', status: 'completed' }] }
     else if (path === '/projects/pc/scans') data = { scans: [{ id: 'sc', status: 'completed' }] }
-    else if (path === '/scans/sa/issues') data = { scanId: 'sa', issues, comparison: { prevScanId: 'prior-sa', fixed: [{ priorFindingId: 'prior-a1', priorEvidenceId: 'prior-evidence-a1', priorPageUrl: 'https://fixture.example/prior', ruleId: 'color-contrast', message: 'FIXED TRANSITION PRIOR OBSERVATION' }] } }
+    else if (path === '/scans/sa/issues') data = cancelled ? { scanId: 'sa', issues: [], comparison: null } : { scanId: 'sa', issues, comparison: { prevScanId: 'prior-sa', fixed: [{ priorFindingId: 'prior-a1', priorEvidenceId: 'prior-evidence-a1', priorPageUrl: 'https://fixture.example/prior', ruleId: 'color-contrast', message: 'FIXED TRANSITION PRIOR OBSERVATION' }] } }
+    else if (path === '/scans/sa/cancel') { cancelled = true; data = { scanId: 'sa', status: 'cancelled', coverage: 'PARTIAL', cancelledAt: '2026-11-27T00:00:00.000Z', counts: { analyzed: 0, failed: 1, pending: 0 } } }
     else if (path === '/scans/sb/issues') data = { scanId: 'sb', issues }
     else if (path === '/scans/sc/issues') data = { scanId: 'sc', issues: [] }
     else if (path === '/scans/pa/run') data = { scanId: 'new-pa' }
@@ -148,6 +150,14 @@ async function unmountDuringDelayedCreateScenario() {
 }
 
 try {
+  await scenario('cancellation-state-beats-delayed-list-refresh', async (page, state) => {
+    state.hold('GET /projects/pa/scans')
+    await page.getByRole('button', { name: 'Cancel scan', exact: true }).click()
+    await page.getByText('No findings were recorded before cancellation. This is not a clean result.', { exact: true }).waitFor()
+    assert.equal(await page.getByText('No issues found for this scan.', { exact: true }).count(), 0, 'Cancellation must commit lifecycle truth before an empty findings response can render')
+    assert.equal(await page.getByRole('button', { name: 'Cancel scan', exact: true }).count(), 0, 'Terminal scans must hide cancellation rather than render a disabled control')
+    state.release('GET /projects/pa/scans')
+  })
   await scenario('derived-fixed-transition-is-separate-and-opens-prior-evidence', async (page, state) => {
     await page.getByText('Resolved since the comparable scan', { exact: true }).waitFor()
     await page.locator('li').filter({ hasText: 'FIXED TRANSITION PRIOR OBSERVATION' }).waitFor()
