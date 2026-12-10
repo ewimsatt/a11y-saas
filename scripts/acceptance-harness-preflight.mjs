@@ -99,9 +99,16 @@ test('cancellation acknowledgement requires the exact retained job to complete',
 })
 
 test('some-analyzed cancellation reads its stale delivery from the dispatch stage queue', () => {
-  assert.match(cancellation, /const queueName = QUEUES\[dispatch\.stage\.toLowerCase\(\) as keyof typeof QUEUES\];/)
-  assert.match(cancellation, /assert\.ok\(queueName, `some-analyzed dispatch stage \$\{dispatch\.stage\} must map to a BullMQ queue`\);/)
+  assert.match(cancellation, /const queueName = QUEUES\[before\.dispatch\.stage\.toLowerCase\(\) as keyof typeof QUEUES\];/)
+  assert.match(cancellation, /assert\.ok\(queueName, `some-analyzed dispatch stage \$\{before\.dispatch\.stage\} must map to a BullMQ queue`\);/)
   assert.match(cancellation, /const queue = new Queue\(queueName, \{ connection,/)
+});
+
+test('some-analyzed cancellation snapshots and preserves its current durable dispatch identity', () => {
+  assert.match(cancellation, /include: \{ pages: true, dispatch: true, findings:/)
+  assert.match(cancellation, /assert\.deepEqual\(\{ state: scan\.dispatch\.state, stage: scan\.dispatch\.stage, generation: scan\.dispatch\.generation \}, \{ state: 'ENQUEUED', stage: 'ANALYZE', generation: 1 \}/)
+  assert.match(cancellation, /dispatch: \{ stage: scan\.dispatch\.stage, generation: scan\.dispatch\.generation, jobId: scan\.dispatch\.jobId \}/)
+  assert.match(cancellation, /assert\.deepEqual\(\{ stage: scan\.dispatch\?\.stage, generation: scan\.dispatch\?\.generation, jobId: scan\.dispatch\?\.jobId \}, before\.dispatch/)
 });
 
 test('some-analyzed cancellation proves the fixture hold was requested before cancellation and releases that waiter afterwards', () => {
@@ -110,8 +117,8 @@ test('some-analyzed cancellation proves the fixture hold was requested before ca
   assert.match(script, /fixture_control GET __acceptance\/hold-state/)
   assert.match(script, /fixture hold was not requested before cancellation/)
   assert.match(script, /fixture_control POST __acceptance\/release-hold/)
-  assert.match(cancellation, /some-analyzed stale run must not create a successor generation/)
-  assert.match(cancellation, /some-analyzed stale run must not advance dispatch stage/)
+  assert.match(cancellation, /assert\.deepEqual\(\{ stage: scan\.dispatch\?\.stage, generation: scan\.dispatch\?\.generation, jobId: scan\.dispatch\?\.jobId \}, before\.dispatch/)
+  assert.match(cancellation, /error: 'CANCELLED_BY_USER'/)
 })
 
 test('cancellation CSV metadata is selected by its named header fields', () => {

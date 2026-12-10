@@ -288,15 +288,17 @@ async function assertZeroReports() {
 
 async function assertSomeReady() {
   for (let attempt = 0; attempt < 60; attempt += 1) {
-    const scan = await prisma.scan.findUniqueOrThrow({ where: { id: scanId }, include: { pages: true, findings: { include: { evidence: true } } } });
+    const scan = await prisma.scan.findUniqueOrThrow({ where: { id: scanId }, include: { pages: true, dispatch: true, findings: { include: { evidence: true } } } });
     const analyzed = scan.pages.filter((page) => page.outcome === 'ANALYZED');
     const pending = scan.pages.filter((page) => page.outcome === 'PENDING');
     if (analyzed.length === 1 && pending.length === 1) {
+      assert.ok(scan.dispatch, 'some-analyzed cancellation must retain its current dispatch identity');
+      assert.deepEqual({ state: scan.dispatch.state, stage: scan.dispatch.stage, generation: scan.dispatch.generation }, { state: 'ENQUEUED', stage: 'ANALYZE', generation: 1 });
       assert.ok(scan.findings.length > 0, 'some-analyzed cancellation must preserve a real finding');
       assert.ok(scan.findings.every((finding) => finding.evidence), 'some-analyzed cancellation must preserve real evidence');
       const analyzedIds = analyzed.map((page) => page.id).sort();
       const evidenceIds = scan.findings.flatMap((finding) => finding.evidence ? [finding.evidence.id] : []).sort();
-      console.log(JSON.stringify({ scanId, analyzed: analyzed.length, pending: pending.length, analyzedIds, findingIds: scan.findings.map((finding) => finding.id).sort(), evidenceIds }));
+      console.log(JSON.stringify({ scanId, analyzed: analyzed.length, pending: pending.length, analyzedIds, findingIds: scan.findings.map((finding) => finding.id).sort(), evidenceIds, dispatch: { stage: scan.dispatch.stage, generation: scan.dispatch.generation, jobId: scan.dispatch.jobId } }));
       return;
     }
     await new Promise((resolve) => setTimeout(resolve, 250));
@@ -306,30 +308,28 @@ async function assertSomeReady() {
 
 async function assertSomeReports() {
   assert.ok(expectedSnapshot, 'some-analyzed report check requires the pre-cancellation evidence snapshot');
+  const before = JSON.parse(expectedSnapshot) as { analyzedIds: string[]; findingIds: string[]; evidenceIds: string[]; dispatch: { stage: 'CRAWL' | 'ANALYZE' | 'DIFF' | 'EVIDENCE'; generation: number; jobId: string } };
   const connection = new Redis(process.env.REDIS_URL ?? 'redis://redis:6379', { maxRetriesPerRequest: null });
   try {
-    const dispatch = await prisma.scan.findUniqueOrThrow({ where: { id: scanId }, include: { dispatch: true } }).then((scan) => scan.dispatch);
-    assert.ok(dispatch, 'some-analyzed scan must retain its exact dispatch job');
-    const queueName = QUEUES[dispatch.stage.toLowerCase() as keyof typeof QUEUES];
-    assert.ok(queueName, `some-analyzed dispatch stage ${dispatch.stage} must map to a BullMQ queue`);
+    const queueName = QUEUES[before.dispatch.stage.toLowerCase() as keyof typeof QUEUES];
+    assert.ok(queueName, `some-analyzed dispatch stage ${before.dispatch.stage} must map to a BullMQ queue`);
     const queue = new Queue(queueName, { connection, ...(process.env.BULLMQ_PREFIX ? { prefix: process.env.BULLMQ_PREFIX } : {}) });
     try {
       for (let attempt = 0; attempt < 60; attempt += 1) {
-        const job = await queue.getJob(dispatch.jobId);
-        assert.ok(job, `some-analyzed stale delivery ${dispatch.jobId} must remain retained`);
+        const job = await queue.getJob(before.dispatch.jobId);
+        assert.ok(job, `some-analyzed stale delivery ${before.dispatch.jobId} must remain retained`);
+        assert.deepEqual(job.data, { scanId, stage: before.dispatch.stage, generation: before.dispatch.generation }, 'some-analyzed stale delivery must retain its exact durable identity');
         if (await job.getState() === 'completed') break;
         await new Promise((resolve) => setTimeout(resolve, 250));
-        if (attempt === 59) throw new Error(`some-analyzed stale delivery ${dispatch.jobId} did not settle as completed`);
+        if (attempt === 59) throw new Error(`some-analyzed stale delivery ${before.dispatch.jobId} did not settle as completed`);
       }
     } finally { await queue.close(); }
   } finally { await connection.quit(); }
-  const before = JSON.parse(expectedSnapshot) as { analyzedIds: string[]; findingIds: string[]; evidenceIds: string[] };
   const scan = await prisma.scan.findUniqueOrThrow({ where: { id: scanId }, include: { pages: true, dispatch: true, findings: { include: { evidence: true } } } });
   assert.equal(scan.status, 'cancelled');
   assert.equal(scan.coverage, 'PARTIAL');
-  assert.equal(scan.dispatch?.state, 'DEAD', 'some-analyzed stale run must remain fenced');
-  assert.equal(scan.dispatch?.generation, 0, 'some-analyzed stale run must not create a successor generation');
-  assert.equal(scan.dispatch?.stage, 'CRAWL', 'some-analyzed stale run must not advance dispatch stage');
+  assert.deepEqual({ state: scan.dispatch?.state, error: scan.dispatch?.lastErrorCode, claimToken: scan.dispatch?.claimToken, leaseUntil: scan.dispatch?.leaseUntil, runClaimToken: scan.dispatch?.runClaimToken, runLeaseUntil: scan.dispatch?.runLeaseUntil }, { state: 'DEAD', error: 'CANCELLED_BY_USER', claimToken: null, leaseUntil: null, runClaimToken: null, runLeaseUntil: null });
+  assert.deepEqual({ stage: scan.dispatch?.stage, generation: scan.dispatch?.generation, jobId: scan.dispatch?.jobId }, before.dispatch);
   assert.equal(scan.pages.filter((page) => page.outcome === 'ANALYZED').length, 1);
   assert.equal(scan.pages.filter((page) => page.outcome === 'FAILED' && page.error === 'Cancelled before analysis').length, 1);
   assert.ok(scan.findings.length > 0 && scan.findings.every((finding) => finding.evidence), 'cancelled some-analyzed report must retain persisted findings and evidence');
