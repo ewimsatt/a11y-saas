@@ -9,8 +9,42 @@ const pages = {
   '/discovered-two': { status: 200, html: '<!doctype html><title>Discovered two</title><main>Discovered two</main>' }
 };
 
-http.createServer((req, res) => {
-  const page = pages[new URL(req.url ?? '/', 'http://allowed.test').pathname] ?? { status: 404, html: 'not found' };
+const requests = new Map();
+let releaseHold = null;
+let holdWaiters = 0;
+
+http.createServer(async (req, res) => {
+  const url = new URL(req.url ?? '/', 'http://allowed.test');
+  if (url.pathname === '/__acceptance/counts') {
+    if (req.method === 'POST') requests.clear();
+    res.writeHead(200, { 'content-type': 'application/json', 'cache-control': 'no-store' });
+    res.end(JSON.stringify(Object.fromEntries(requests)));
+    return;
+  }
+  if (url.pathname === '/__acceptance/release-hold' && req.method === 'POST') {
+    if (!releaseHold) {
+      res.writeHead(409, { 'content-type': 'application/json', 'cache-control': 'no-store' });
+      res.end(JSON.stringify({ released: false, holdWaiters }));
+      return;
+    }
+    const release = releaseHold;
+    releaseHold = null;
+    release();
+    res.writeHead(200, { 'content-type': 'application/json', 'cache-control': 'no-store' });
+    res.end(JSON.stringify({ released: true, holdWaiters }));
+    return;
+  }
+  if (url.pathname === '/__acceptance/hold-state' && req.method === 'GET') {
+    res.writeHead(200, { 'content-type': 'application/json', 'cache-control': 'no-store' });
+    res.end(JSON.stringify({ holdWaiters, held: releaseHold !== null }));
+    return;
+  }
+  requests.set(url.pathname, (requests.get(url.pathname) ?? 0) + 1);
+  if (url.pathname === '/hold') {
+    holdWaiters += 1;
+    try { await new Promise((resolve) => { releaseHold = resolve; }); } finally { holdWaiters -= 1; }
+  }
+  const page = pages[url.pathname] ?? { status: 404, html: 'not found' };
   res.writeHead(page.status, { 'content-type': 'text/html; charset=utf-8', 'cache-control': 'no-store' });
   res.end(page.html);
 }).listen(80, '0.0.0.0', () => console.log('acceptance fixture listening on test-only egress route'));

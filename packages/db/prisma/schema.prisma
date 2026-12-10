@@ -29,6 +29,7 @@ model Scan {
   discoveryTruncated Boolean @default(false)
   startedAt     DateTime?
   completedAt   DateTime?
+  cancelledAt   DateTime?
   updatedAt     DateTime   @updatedAt
   pages         Page[]
   findings      Finding[]
@@ -128,6 +129,7 @@ enum ScanStatus {
   evidence
   completed
   failed
+  cancelled
 }
 
 enum ScanCoverage {

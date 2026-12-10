@@ -89,7 +89,7 @@ async function terminalizeOwnedRun(run: StageRun, error: unknown): Promise<void>
     // All terminal timestamps come from one PostgreSQL statement, never host time.
     await tx.$executeRaw`
       UPDATE "Scan" SET "status" = 'failed', "coverage" = 'FAILED', "completedAt" = CURRENT_TIMESTAMP
-      WHERE id = ${run.scanId} AND "status" NOT IN ('completed', 'failed')
+      WHERE id = ${run.scanId} AND "status" NOT IN ('completed', 'failed', 'cancelled')
     `;
     await tx.page.updateMany({
       where: { scanId: run.scanId, outcome: 'PENDING' },
@@ -223,7 +223,7 @@ async function crawlStage(run: StageRun): Promise<void> {
       return;
     }
 
-    await tx.scan.updateMany({ where: { id: run.scanId, status: { notIn: ['completed', 'failed'] } }, data: { status: 'crawling', coverage: 'PENDING' } });
+    await tx.scan.updateMany({ where: { id: run.scanId, status: { notIn: ['completed', 'failed', 'cancelled'] } }, data: { status: 'crawling', coverage: 'PENDING' } });
     const advanced = await advanceStageRun(tx, run, 'ANALYZE', stageJobId(run.scanId, 'ANALYZE', run.generation + 1));
     if (!advanced) throw new Error('Lost crawl stage fence');
   });
@@ -232,7 +232,7 @@ async function crawlStage(run: StageRun): Promise<void> {
 async function analyzeStage(run: StageRun): Promise<void> {
   const scan = await prisma.$transaction(async (tx) => {
     if (!await lockOwned(tx, run)) return null;
-    await tx.scan.updateMany({ where: { id: run.scanId, status: { notIn: ['completed', 'failed'] } }, data: { status: 'analyzing' } });
+    await tx.scan.updateMany({ where: { id: run.scanId, status: { notIn: ['completed', 'failed', 'cancelled'] } }, data: { status: 'analyzing' } });
     return tx.scan.findUnique({ where: { id: run.scanId }, include: { pages: { where: { outcome: 'PENDING' } } } });
   });
   if (!scan) return;
@@ -258,7 +258,10 @@ async function analyzeStage(run: StageRun): Promise<void> {
           tmp = null;
           return persistPageViolations(tx, run, { ...page, title: result.title }, result.violations, result.responseStatus, relativeArtifact);
         });
-        if (!persisted) return;
+        if (!persisted) {
+          if (tmp) await fs.rm(tmp, { force: true }).catch(() => undefined);
+          return;
+        }
       } catch (error) {
         if (tmp) await fs.rm(tmp, { force: true }).catch(() => undefined);
         // Only expected per-page scan failures become a page outcome. Database,
@@ -289,11 +292,11 @@ async function analyzeStage(run: StageRun): Promise<void> {
       if (!await completeStageRun(tx, run)) return;
       await tx.$executeRaw`
         UPDATE "Scan" SET "status" = ${outcome.scanStatus}::"ScanStatus", "coverage" = ${outcome.coverage}::"ScanCoverage", "completedAt" = CURRENT_TIMESTAMP
-        WHERE id = ${run.scanId} AND "status" NOT IN ('completed', 'failed')
+        WHERE id = ${run.scanId} AND "status" NOT IN ('completed', 'failed', 'cancelled')
       `;
       return;
     }
-    await tx.scan.updateMany({ where: { id: run.scanId, status: { notIn: ['completed', 'failed'] } }, data: { coverage: outcome.coverage, status: 'diffing' } });
+    await tx.scan.updateMany({ where: { id: run.scanId, status: { notIn: ['completed', 'failed', 'cancelled'] } }, data: { coverage: outcome.coverage, status: 'diffing' } });
     if (!await advanceStageRun(tx, run, 'DIFF', stageJobId(run.scanId, 'DIFF', run.generation + 1))) throw new Error('Lost analyze stage fence');
   });
 }
@@ -316,7 +319,7 @@ async function diffStage(run: StageRun): Promise<void> {
       const comparison = deriveScanComparison(byScan.get(previous.id) ?? [], byScan.get(run.scanId) ?? [], comparable.filter((candidate) => candidate.id !== previous.id).map((candidate) => byScan.get(candidate.id) ?? []));
       await persistCurrentRegressions(tx, run.scanId, comparison.regressedIds);
     }
-    await tx.scan.updateMany({ where: { id: run.scanId, status: { notIn: ['completed', 'failed'] } }, data: { status: 'evidence' } });
+    await tx.scan.updateMany({ where: { id: run.scanId, status: { notIn: ['completed', 'failed', 'cancelled'] } }, data: { status: 'evidence' } });
     if (!await advanceStageRun(tx, run, 'EVIDENCE', stageJobId(run.scanId, 'EVIDENCE', run.generation + 1))) throw new Error('Lost diff stage fence');
   });
 }
@@ -334,7 +337,7 @@ async function evidenceStage(run: StageRun): Promise<void> {
     if (!await completeStageRun(tx, run)) return;
     await tx.$executeRaw`
       UPDATE "Scan" SET "status" = 'completed', "coverage" = 'COMPLETE', "completedAt" = CURRENT_TIMESTAMP
-      WHERE id = ${run.scanId} AND "status" NOT IN ('completed', 'failed')
+      WHERE id = ${run.scanId} AND "status" NOT IN ('completed', 'failed', 'cancelled')
     `;
   });
 }

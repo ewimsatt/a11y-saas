@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 
 type Project = { id: string; name: string; baseUrl: string; _count?: { scans: number } }
-type Scan = { id: string; status: string; coverage?: 'PENDING' | 'COMPLETE' | 'PARTIAL' | 'FAILED'; discoveryEnabled?: boolean; discoveryState?: 'PENDING' | 'FROZEN'; discoveryTruncated?: boolean; pages?: Array<{ url: string; outcome: 'PENDING' | 'ANALYZED' | 'FAILED'; status?: number | null; error?: string | null }>; startedAt?: string | null; completedAt?: string | null; _count?: { findings: number; pages: number } }
+type Scan = { id: string; status: string; coverage?: 'PENDING' | 'COMPLETE' | 'PARTIAL' | 'FAILED'; cancelledAt?: string | null; discoveryEnabled?: boolean; discoveryState?: 'PENDING' | 'FROZEN'; discoveryTruncated?: boolean; pages?: Array<{ url: string; outcome: 'PENDING' | 'ANALYZED' | 'FAILED'; status?: number | null; error?: string | null }>; startedAt?: string | null; completedAt?: string | null; _count?: { findings: number; pages: number } }
 type ScanIssue = { id: string; severity: 'CRITICAL' | 'SERIOUS' | 'MODERATE' | 'MINOR'; impact?: string; status: 'OPEN' | 'FIXED' | 'REGRESSED' | 'WAIVED'; message: string; selector?: string | null; waivedReason?: string | null; waivedExpiresAt?: string | null; rule?: { id: string; title: string; wcagRefs: string[]; wcagCriteria?: string[] } }
 type FixedTransition = { priorFindingId: string; priorEvidenceId: string | null; priorPageUrl: string; ruleId: string; message: string }
 type ScanComparison = { prevScanId: string; fixed: FixedTransition[] }
@@ -47,6 +47,7 @@ export default function App() {
   const [issuesLoading, setIssuesLoading] = useState(false)
   const [evidenceLoading, setEvidenceLoading] = useState(false)
   const [runPending, setRunPending] = useState(false)
+  const [cancelPending, setCancelPending] = useState(false)
   const [waivePending, setWaivePending] = useState(false)
   const projectIdRef = useRef('')
   const scanIdRef = useRef('')
@@ -59,6 +60,7 @@ export default function App() {
   const createToken = useRef(0)
   const runToken = useRef(0)
   const pollToken = useRef(0)
+  const cancelledScanIds = useRef(new Set<string>())
 
   function clearEvidence() {
     evidenceToken.current += 1
@@ -86,6 +88,7 @@ export default function App() {
     setIssuesResolved(false)
     setIssuesLoading(false)
     setRunPending(false)
+    setCancelPending(false)
     setRequestedUrls('')
     setWaivePending(false)
     clearEvidence()
@@ -145,6 +148,7 @@ export default function App() {
     setComparison(null)
     setIssuesResolved(false)
     setIssuesLoading(false)
+    setCancelPending(false)
     setWaivePending(false)
     clearEvidence()
   }
@@ -215,6 +219,12 @@ export default function App() {
           await loadScans(pid)
           return
         }
+        if (scan.status === 'cancelled') {
+          cancelledScanIds.current.add(id)
+          setScans((current) => current.map((entry) => entry.id === id ? { ...entry, ...scan } : entry))
+          setMsg(`Scan cancelled: ${scan._count?.findings ?? 0} recorded findings retained. Results are partial and ungraded.`)
+          await loadIssues(id); await loadScans(pid); return
+        }
         if (scan.status === 'failed') { setMsg('Scan failed. Check the worker logs.'); await loadScans(pid); return }
         setMsg(`Scan ${scan.status}...`)
       } catch { /* transient network error: keep polling */ }
@@ -241,6 +251,29 @@ export default function App() {
       if (runToken.current === token && projectIdRef.current === pid) setMsg(`Run scan failed: ${e instanceof Error ? e.message : 'network error'}`)
     } finally {
       if (runToken.current === token && projectIdRef.current === pid) setRunPending(false)
+    }
+  }
+
+  async function cancelScan() {
+    const id = scanIdRef.current
+    const pid = projectIdRef.current
+    if (!id || !pid || cancelPending) return
+    const token = ++mutationToken.current
+    setCancelPending(true)
+    try {
+      const res = await fetch(`${API}/scans/${id}/cancel`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: '{}' })
+      const data = await res.json().catch(() => ({}))
+      if (mutationToken.current !== token || scanIdRef.current !== id || projectIdRef.current !== pid) return
+      if (!res.ok) { setMsg(`Cancel failed: ${data.error || res.statusText}`); return }
+      pollToken.current += 1
+      cancelledScanIds.current.add(id)
+      setScans((current) => current.map((scan) => scan.id === id ? { ...scan, status: 'cancelled', coverage: data.coverage, cancelledAt: data.cancelledAt } : scan))
+      setMsg(`Scan cancelled: ${data.counts?.analyzed ?? 0} analyzed page(s) retained. Results are partial and ungraded.`)
+      await Promise.all([loadScans(pid), loadIssues(id)])
+    } catch (e) {
+      if (mutationToken.current === token && scanIdRef.current === id) setMsg(`Cancel failed: ${e instanceof Error ? e.message : 'network error'}`)
+    } finally {
+      if (mutationToken.current === token && scanIdRef.current === id) setCancelPending(false)
     }
   }
 
@@ -359,8 +392,10 @@ export default function App() {
     return true
   }), [issues, severityFilter, statusFilter, wcagFilter])
 
-  const scanLabel = (scan: Scan) => `${scan.startedAt ? new Date(scan.startedAt).toLocaleString() : 'unknown time'} [${scan.status}${scan.coverage ? `, ${scan.coverage.toLowerCase()} selected-scope coverage` : ''}]${scan._count ? ` - ${scan._count.findings} findings` : ''}`
+  const scanLabel = (scan: Scan) => `${scan.startedAt ? new Date(scan.startedAt).toLocaleString() : 'unknown time'} [${scan.status}${scan.coverage ? `, ${scan.coverage.toLowerCase()} selected-scope coverage` : ''}]${scan.status === 'cancelled' ? ', provisional and ungraded' : ''}${scan._count ? ` - ${scan._count.findings} findings` : ''}`
   const selectedScan = scans.find((scan) => scan.id === scanId)
+  const selectedScanCancelled = selectedScan?.status === 'cancelled' || cancelledScanIds.current.has(scanId)
+  const selectedScanTerminal = selectedScan?.status === 'completed' || selectedScan?.status === 'failed' || selectedScanCancelled
   const coverageLabel = !selectedScan?.coverage
     ? 'coverage pending'
     : selectedScan.discoveryState !== 'FROZEN'
@@ -382,7 +417,7 @@ export default function App() {
         <label>Project<select aria-label="Project" value={projectId} onChange={(event) => changeProject(event.target.value)}><option value="">Select project</option>{projects.map((project) => <option key={project.id} value={project.id}>{project.name}</option>)}</select></label>
         <label>Scan<select aria-label="Scan" value={visibleScan ? scanId : ''} onChange={(event) => changeScan(event.target.value)} disabled={scansLoading}><option value="">{scansLoading ? 'Loading scans…' : 'Select scan'}</option>{scans.map((scan) => <option key={scan.id} value={scan.id}>{scanLabel(scan)}</option>)}</select></label>
         <label className="scan-targets">Pages to scan (optional)<textarea aria-label="Pages to scan (optional)" value={requestedUrls} onChange={(event) => setRequestedUrls(event.target.value)} placeholder="One authorized HTTP(S) URL per line. Leave blank to discover links from the project URL." /><span className="helper">Up to 20 distinct URLs. A blank list discovers same-origin links from the project URL, freezes that selected scope, and may cap it at 20 pages. Submitted URLs are an explicit selected scope.</span></label>
-        <div className="primary-action"><button className="primary" onClick={runScan} disabled={!projectId || runPending}>{runPending ? 'Queueing scan…' : 'Run scan'}</button><button className="secondary" onClick={() => void loadIssues()} disabled={!visibleScan || issuesLoading}>{issuesLoading ? 'Loading findings…' : 'Load findings'}</button></div>
+        <div className="primary-action"><button className="primary" onClick={runScan} disabled={!projectId || runPending}>{runPending ? 'Queueing scan…' : 'Run scan'}</button>{visibleScan && !selectedScanTerminal && <button className="secondary" onClick={() => void cancelScan()} disabled={cancelPending}>{cancelPending ? 'Cancelling scan…' : 'Cancel scan'}</button>}<button className="secondary" onClick={() => void loadIssues()} disabled={!visibleScan || issuesLoading}>{issuesLoading ? 'Loading findings…' : 'Load findings'}</button></div>
       </div>
       <div className="workspace-support">
         <details><summary>Create a project</summary><div className="create-project"><label>Project name<input aria-label="New project name" value={newProjectName} onChange={(event) => setNewProjectName(event.target.value)} placeholder="Example: AncientTravel" /></label><label>Website URL<input aria-label="New project base URL" value={newProjectUrl} onChange={(event) => setNewProjectUrl(event.target.value)} placeholder="https://example.com" /></label><button className="secondary" onClick={createProject}>Create project</button></div></details>
@@ -409,7 +444,7 @@ export default function App() {
         <div className="preset-row"><button className="chip" onClick={() => applyPreset('critical-open')}>Critical + open</button><button className="chip" onClick={() => applyPreset('all-open')}>All open</button><button className="chip" onClick={() => applyPreset('wcag-131')}>WCAG 1.3.1</button></div>
         {issuesLoading && <p className="state" role="status">Loading findings…</p>}
         {!issuesLoading && !issuesResolved && <p className="state">Choose a scan and load findings to begin review.</p>}
-        {!issuesLoading && issuesResolved && issues.length === 0 && <p className="state" role="status">No issues found for this scan.</p>}
+        {!issuesLoading && issuesResolved && issues.length === 0 && <p className="state" role="status">{selectedScanCancelled ? 'No findings were recorded before cancellation. This is not a clean result.' : 'No issues found for this scan.'}</p>}
         {!issuesLoading && issuesResolved && issues.length > 0 && filtered.length === 0 && <p className="state">No findings match these filters. Reset filters to view all loaded findings.</p>}
         {comparison?.fixed.length ? <section className="history" aria-labelledby="comparison-heading"><h3 id="comparison-heading">Resolved since the comparable scan</h3><p>{comparison.fixed.length} historical transition{comparison.fixed.length === 1 ? '' : 's'} are separate from current findings.</p><ul>{comparison.fixed.map((transition) => <li key={transition.priorFindingId}><strong>{transition.ruleId}</strong><span>{transition.message}</span><button className="text-button" onClick={() => openFixedEvidence(transition)} aria-label={`View prior evidence for ${transition.ruleId}`}>View prior evidence</button></li>)}</ul></section> : null}
         <div className="findings-list" aria-live="polite">{filtered.map((issue) => <article key={issue.id} className={`finding ${selectedIssue?.id === issue.id ? 'active' : ''}`}><button className="finding-main" onClick={() => void openEvidence(issue)} aria-label={`Open evidence for ${issue.severity.toLowerCase()} issue: ${issue.message}`}><span className={`severity-badge severity-${issue.severity.toLowerCase()}`}>{issue.severity.toLowerCase()}</span><span className={`status-badge status-${issue.status.toLowerCase()}`}>{issue.status.toLowerCase()}</span><span className="finding-copy"><strong>{issue.rule?.title || issue.rule?.id || 'Accessibility finding'}</strong><span>{issue.message}</span><small>{criteriaForRule(issue.rule).join(', ') || 'No WCAG criterion recorded'}</small></span></button><button className="secondary evidence-button" onClick={() => void openEvidence(issue)}>Evidence</button></article>)}</div>

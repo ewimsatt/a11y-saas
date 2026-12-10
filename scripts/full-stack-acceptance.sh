@@ -10,9 +10,19 @@ EVIDENCE_DIR="$LOG_DIR/evidence"
 BULLMQ_PREFIX="a11y-acceptance-${PROJECT}"
 FIXTURE_ORIGIN="http://allowed.test"
 PLAYWRIGHT_WS_TOKEN=$(node -e "process.stdout.write(require('crypto').randomBytes(24).toString('hex'))")
+PDF_RENDERER_TOKEN=$(node -e "process.stdout.write(require('crypto').randomBytes(32).toString('base64url'))")
 
 compose() {
   docker compose -p "$PROJECT" -f scripts/acceptance-compose.yml "$@"
+}
+
+# `docker compose start worker` also starts its stopped `browser` dependency.
+# The missing-browser case needs the existing disposable worker container alone.
+start_owned_worker() {
+  local worker
+  worker=$(compose ps -a -q worker)
+  [ -n "$worker" ]
+  docker start "$worker"
 }
 
 cleanup() {
@@ -62,10 +72,11 @@ mkdir -p "$EVIDENCE_DIR"
 # The disposable worker runs as the image's non-root node user. The harness
 # owner keeps deletion rights over evidence directories it created in CI.
 chmod 0777 "$EVIDENCE_DIR"
-export BULLMQ_PREFIX FIXTURE_ORIGIN EVIDENCE_DIR PLAYWRIGHT_WS_TOKEN
+export BULLMQ_PREFIX FIXTURE_ORIGIN EVIDENCE_DIR PLAYWRIGHT_WS_TOKEN PDF_RENDERER_TOKEN
 export ACCEPTANCE_EVIDENCE_DIR="$EVIDENCE_DIR"
 printf 'acceptance project=%s\n' "$PROJECT"
 node --test scripts/acceptance-harness-preflight.mjs
+DATABASE_URL=postgresql://acceptance:acceptance-only-not-a-secret@postgres:5432/a11y pnpm tsx apps/api/test/acceptanceCancellation.ts parser-regression
 compose up -d --build --wait
 
 api() {
@@ -79,6 +90,12 @@ add_failed_page() {
 }
 atomic_evidence() {
   compose exec -T api pnpm tsx /app/apps/api/test/acceptanceAtomicEvidence.ts "$@"
+}
+cancellation() {
+  compose exec -T api pnpm tsx /app/apps/api/test/acceptanceCancellation.ts "$@"
+}
+fixture_control() {
+  compose exec -T fixture node -e "fetch('http://127.0.0.1/' + process.argv[2], { method: process.argv[1] }).then(async r => { if (!r.ok) throw new Error('fixture control failed'); process.stdout.write(await r.text()) })" "$1" "${2:-__acceptance/counts}"
 }
 inject_evidence_fault() {
   compose exec -T postgres psql -v ON_ERROR_STOP=1 -U acceptance -d a11y <<SQL
@@ -109,7 +126,11 @@ VIOLATION_PROJECT=$(node -e 'console.log(JSON.parse(process.argv[1]).violationPr
 PARTIAL_PROJECT=$(node -e 'console.log(JSON.parse(process.argv[1]).partialProjectId)' "$SEED")
 ATOMIC_EVIDENCE_PROJECT=$(node -e 'console.log(JSON.parse(process.argv[1]).atomicEvidenceProjectId)' "$SEED")
 DISCOVERY_PROJECT=$(node -e 'console.log(JSON.parse(process.argv[1]).discoveryProjectId)' "$SEED")
+CANCELLATION_PROJECT=$(node -e 'console.log(JSON.parse(process.argv[1]).cancellationProjectId)' "$SEED")
+CANCELLATION_REDIS_PROJECT=$(node -e 'console.log(JSON.parse(process.argv[1]).cancellationRedisProjectId)' "$SEED")
+CANCELLATION_SOME_PROJECT=$(node -e 'console.log(JSON.parse(process.argv[1]).cancellationSomeProjectId)' "$SEED")
 run_scan() { api POST "/scans/$1/run" '{}' | node -e 'let s="";process.stdin.on("data",d=>s+=d).on("end",()=>console.log(JSON.parse(s).scanId))'; }
+run_scan_urls() { api POST "/scans/$1/run" '{"urls":["http://allowed.test/violations","http://allowed.test/hold"]}' | node -e 'let s="";process.stdin.on("data",d=>s+=d).on("end",()=>console.log(JSON.parse(s).scanId))'; }
 poll() {
   local id=$1 body status
   for _ in {1..90}; do
@@ -203,7 +224,7 @@ atomic_evidence assert-stable "$ATOMIC_FAULTED_SCAN" "$REPAIRED_SNAPSHOT"
 
 compose stop worker browser
 MISSING_BROWSER_SCAN=$(run_scan "$PARTIAL_PROJECT")
-compose run -d --no-deps worker
+start_owned_worker
 MISSING_BROWSER=$(poll "$MISSING_BROWSER_SCAN")
 MISSING_REPORT=$(api GET "/scans/$MISSING_BROWSER_SCAN/report?format=html")
 node - "$MISSING_BROWSER" "$MISSING_REPORT" <<'NODE'
@@ -214,3 +235,63 @@ if (!scan.pages.length || scan.pages.some((page) => page.outcome !== 'FAILED' ||
 if (!html.includes('FAILED') || !html.includes('No final assessment or comparison is issued') || html.includes('Remote scanner browser is unavailable')) throw new Error('missing-browser HTML report was misleading or leaked sidecar internals');
 console.log(JSON.stringify({ missingBrowser: { status: scan.status, coverage: scan.coverage, pages: scan.pages.length } }));
 NODE
+
+# Cancellation remains database-authoritative even with a queued real Redis
+# delivery. The worker/browser are stopped only inside this uniquely named
+# disposable Compose topology, then resumed to prove the stale delivery no-ops.
+compose stop worker browser
+fixture_control POST >/dev/null
+CANCELLATION_SCAN=$(run_scan "$CANCELLATION_PROJECT")
+cancellation queued "$CANCELLATION_SCAN"
+CANCELLATION=$(api POST "/scans/$CANCELLATION_SCAN/cancel" '{}')
+node - "$CANCELLATION" <<'NODE'
+const result = JSON.parse(process.argv[2]);
+if (result.status !== 'cancelled' || result.coverage !== 'FAILED' || result.counts?.pending !== 0 || !result.cancelledAt) throw new Error(`cancellation route did not return durable zero-finding truth: ${JSON.stringify(result)}`);
+NODE
+cancellation durable "$CANCELLATION_SCAN"
+cancellation zero-reports "$CANCELLATION_SCAN"
+compose start browser worker
+cancellation acknowledged "$CANCELLATION_SCAN"
+FIXTURE_COUNTS=$(fixture_control GET)
+node - "$FIXTURE_COUNTS" <<'NODE'
+const counts = JSON.parse(process.argv[2]);
+if (Object.values(counts).some((count) => count !== 0)) throw new Error(`cancelled queued delivery reached the browser fixture: ${JSON.stringify(counts)}`);
+NODE
+
+# Redis must not be a cancellation prerequisite. Create and enqueue the scan
+# while Redis is healthy, stop its worker/browser to retain that exact delivery,
+# then stop only this topology's Redis service before the shipped cancellation API.
+compose stop worker browser
+REDIS_OUTAGE_SCAN=$(run_scan "$CANCELLATION_REDIS_PROJECT")
+cancellation queued "$REDIS_OUTAGE_SCAN"
+compose stop redis
+REDIS_OUTAGE=$(api POST "/scans/$REDIS_OUTAGE_SCAN/cancel" '{}')
+node - "$REDIS_OUTAGE" <<'NODE'
+const result = JSON.parse(process.argv[2]);
+if (result.status !== 'cancelled' || result.coverage !== 'FAILED' || !result.cancelledAt) throw new Error(`Redis-outage cancellation was not durable: ${JSON.stringify(result)}`);
+NODE
+cancellation durable "$REDIS_OUTAGE_SCAN"
+compose start redis browser worker
+
+# This is a real partial-analysis cancellation: the first URL persists findings
+# and evidence, while the fixture holds the second browser request open. The
+# shipped route must preserve the first result and terminalize only the pending page.
+fixture_control POST >/dev/null
+CANCELLATION_SOME_SCAN=$(run_scan_urls "$CANCELLATION_SOME_PROJECT")
+SOME_BEFORE=$(cancellation some-ready "$CANCELLATION_SOME_SCAN")
+for _ in {1..60}; do
+  HOLD_STATE=$(fixture_control GET __acceptance/hold-state)
+  if node -e 'const hold = JSON.parse(process.argv[1]); process.exit(hold.holdWaiters === 1 && hold.held === true ? 0 : 1)' "$HOLD_STATE"; then break; fi
+  sleep 0.25
+done
+node - "$HOLD_STATE" <<'NODE'
+const hold = JSON.parse(process.argv[2]);
+if (hold.holdWaiters !== 1 || hold.held !== true) throw new Error(`fixture hold was not requested before cancellation: ${JSON.stringify(hold)}`);
+NODE
+CANCELLATION_SOME=$(api POST "/scans/$CANCELLATION_SOME_SCAN/cancel" '{}')
+node - "$CANCELLATION_SOME" <<'NODE'
+const result = JSON.parse(process.argv[2]);
+if (result.status !== 'cancelled' || result.coverage !== 'PARTIAL' || result.counts?.analyzed !== 1 || result.counts?.failed !== 1 || result.counts?.pending !== 0 || !result.cancelledAt) throw new Error(`some-analyzed cancellation was not durable: ${JSON.stringify(result)}`);
+NODE
+fixture_control POST __acceptance/release-hold >/dev/null
+cancellation some-reports "$CANCELLATION_SOME_SCAN" "$SOME_BEFORE"

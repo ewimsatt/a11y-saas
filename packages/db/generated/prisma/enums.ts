@@ -17,7 +17,8 @@ export const ScanStatus = {
   diffing: 'diffing',
   evidence: 'evidence',
   completed: 'completed',
-  failed: 'failed'
+  failed: 'failed',
+  cancelled: 'cancelled'
 } as const
 
 export type ScanStatus = (typeof ScanStatus)[keyof typeof ScanStatus]

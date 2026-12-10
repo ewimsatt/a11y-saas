@@ -147,4 +147,31 @@ describe('report-quality helpers', () => {
     expect(rows[1]).toContain('{"targetIdentity":{"selector":"#f-1"},"title":"Title f-1","url":"https://example.test"}');
     expect(rows.at(-1)).toContain('finding-162');
   });
+
+  it.each([
+    ['zero', [], 0, 2, 0],
+    ['some', [finding('some', 'rule', 'https://example.test/some')], 1, 1, 0],
+    ['all', [finding('all', 'rule', 'https://example.test/all')], 1, 0, 0]
+  ] as const)('writes parseable cancelled scan disposition metadata for %s analyzed states', (_state, findings, analyzed, failed, pending) => {
+    const rows = parseCsvRecords(buildFindingsCsv({
+      project: { name: 'Fixture' },
+      scan: { id: 'scan-cancelled', status: 'cancelled', coverage: 'PARTIAL' },
+      coverage: { requestedPages: analyzed + failed + pending, analyzedPages: analyzed, failedPages: failed, pendingPages: pending },
+      generatedAt: new Date('2026-11-27T00:00:00Z'),
+      findings: Array.from(findings)
+    }));
+    const header = rows[0]!;
+    const recordType = header.indexOf('record_type');
+    const metadata = rows.find((row) => row[recordType] === 'scan_metadata');
+
+    expect(header).toContain('record_type');
+    expect(metadata).toBeDefined();
+    expect(header).toContain('report_notice');
+    expect(metadata).toContain('cancelled / provisional / ungraded');
+    expect(metadata).toContain('No final assessment or comparison is issued.');
+    expect(metadata).toContain('PARTIAL');
+    expect(metadata).toContain(String(analyzed));
+    expect(metadata).toContain(String(failed));
+    expect(metadata).toContain(String(pending));
+  });
 });

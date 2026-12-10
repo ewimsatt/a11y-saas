@@ -62,6 +62,66 @@ function isUuid(value: string): boolean {
   return /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(value);
 }
 
+export type CancelScanResult =
+  | { kind: 'not_found'; scanId: string }
+  | { kind: 'already_terminal'; scanId: string; status: 'completed' | 'failed' }
+  | { kind: 'missing_dispatch'; scanId: string; status: 'pending' | 'queued' | 'crawling' | 'analyzing' | 'diffing' | 'evidence' | 'cancelled' }
+  | { kind: 'cancelled'; scanId: string; status: 'cancelled'; coverage: 'PARTIAL' | 'FAILED'; cancelledAt: Date; stage: 'CRAWL' | 'ANALYZE' | 'DIFF' | 'EVIDENCE'; generation: number; jobId: string };
+
+/**
+ * Cancels one local-alpha scan under the same dispatch-then-scan row-lock order
+ * as run ownership. The ledger becomes absorbing before the transaction returns;
+ * old Redis deliveries and in-flight workers retain no valid fence.
+ */
+export async function cancelScan(prisma: PrismaClient, scanId: string): Promise<CancelScanResult> {
+  return prisma.$transaction(async (tx) => {
+    const locked = await tx.$queryRaw<Array<{
+      scanId: string; status: 'pending' | 'queued' | 'crawling' | 'analyzing' | 'diffing' | 'evidence' | 'completed' | 'failed' | 'cancelled';
+      stage: 'CRAWL' | 'ANALYZE' | 'DIFF' | 'EVIDENCE'; generation: number; jobId: string; cancelledAt: Date | null;
+    }>>`
+      SELECT dispatch."scanId" AS "scanId", scan."status" AS "status", dispatch."stage" AS "stage",
+        dispatch."generation" AS "generation", dispatch."jobId" AS "jobId", scan."cancelledAt" AS "cancelledAt"
+      FROM "ScanDispatch" AS dispatch
+      JOIN "Scan" AS scan ON scan.id = dispatch."scanId"
+      WHERE dispatch."scanId" = ${scanId}
+      FOR UPDATE OF dispatch, scan
+    `;
+    const row = locked[0];
+    if (!row) {
+      const scan = await tx.scan.findUnique({ where: { id: scanId }, select: { status: true } });
+      if (!scan) return { kind: 'not_found' as const, scanId };
+      if (scan.status === 'completed' || scan.status === 'failed') {
+        return { kind: 'already_terminal' as const, scanId, status: scan.status };
+      }
+      return { kind: 'missing_dispatch' as const, scanId, status: scan.status };
+    }
+    if (row.status === 'completed' || row.status === 'failed') return { kind: 'already_terminal', scanId, status: row.status };
+    if (row.status === 'cancelled') {
+      return { kind: 'cancelled', scanId, status: 'cancelled', coverage: (await tx.scan.findUniqueOrThrow({ where: { id: scanId }, select: { coverage: true } })).coverage as 'PARTIAL' | 'FAILED', cancelledAt: row.cancelledAt ?? new Date(), stage: row.stage, generation: row.generation, jobId: row.jobId };
+    }
+    const analyzed = await tx.page.count({ where: { scanId, outcome: 'ANALYZED' } });
+    const coverage = analyzed > 0 ? 'PARTIAL' : 'FAILED';
+    const timestampRows = await tx.$queryRaw<{ now: Date }[]>`SELECT CURRENT_TIMESTAMP AS now`;
+    const cancelledAt = timestampRows[0]!.now;
+    await tx.scanDispatch.update({
+      where: { scanId },
+      data: { state: 'DEAD', completedAt: cancelledAt, lastErrorCode: 'CANCELLED_BY_USER', claimToken: null, leaseUntil: null, runClaimToken: null, runLeaseUntil: null }
+    });
+    // REGRESSED and FIXED are comparison conclusions, not immutable observations.
+    // A cancelled scan preserves its findings/evidence but must not publish either conclusion.
+    await tx.finding.updateMany({
+      where: { scanId, status: { in: ['REGRESSED', 'FIXED'] } },
+      data: { status: 'OPEN' }
+    });
+    await tx.scan.update({ where: { id: scanId }, data: { status: 'cancelled', coverage, cancelledAt, completedAt: cancelledAt } });
+    await tx.page.updateMany({
+      where: { scanId, outcome: 'PENDING' },
+      data: { outcome: 'FAILED', status: null, error: 'Cancelled before analysis' }
+    });
+    return { kind: 'cancelled', scanId, status: 'cancelled', coverage, cancelledAt, stage: row.stage, generation: row.generation, jobId: row.jobId };
+  });
+}
+
 /** Canonicalizes historical terminal scans once and makes their ledger rows absorbing. */
 export async function canonicalizeTerminalStageDispatches(prisma: PrismaClient): Promise<number> {
   const rows = await prisma.$queryRaw<{ scanId: string }[]>`
@@ -78,7 +138,7 @@ export async function canonicalizeTerminalStageDispatches(prisma: PrismaClient):
         "updatedAt" = CURRENT_TIMESTAMP
     FROM "Scan" AS scan
     WHERE dispatch."scanId" = scan.id
-      AND scan."status" IN ('completed', 'failed')
+      AND scan."status" IN ('completed', 'failed', 'cancelled')
       AND dispatch."state" IS DISTINCT FROM CASE
         WHEN scan."status" = 'completed' THEN 'COMPLETED'::"DispatchState"
         ELSE 'DEAD'::"DispatchState"
@@ -110,7 +170,7 @@ export async function claimNextStageDispatch(
       JOIN "Scan" AS scan ON scan.id = dispatch."scanId"
       WHERE (${requestedScanId}::text IS NULL OR dispatch."scanId" = ${requestedScanId})
         AND (${requestedStage}::"DispatchStage" IS NULL OR dispatch."stage" = ${requestedStage}::"DispatchStage")
-        AND scan."status" NOT IN ('completed', 'failed')
+        AND scan."status" NOT IN ('completed', 'failed', 'cancelled')
         AND dispatch."dispatchAttemptCount" < ${MAX_DISPATCH_ATTEMPTS}
         AND (
           (dispatch."state" = 'PENDING' AND dispatch."nextAttemptAt" <= CURRENT_TIMESTAMP)
@@ -225,7 +285,7 @@ export async function finalizeStageDispatchEnqueueFailure(
       FROM failed_dispatch
       WHERE scan.id = failed_dispatch."scanId"
         AND failed_dispatch."state" = 'DEAD'
-        AND scan."status" NOT IN ('completed', 'failed')
+        AND scan."status" NOT IN ('completed', 'failed', 'cancelled')
       RETURNING scan.id
     ), failed_pages AS (
       UPDATE "Page" AS page
@@ -282,7 +342,7 @@ export async function findStaleEnqueuedStages(prisma: Queryable, ageMs: number, 
     FROM "ScanDispatch" AS dispatch
     JOIN "Scan" AS scan ON scan.id = dispatch."scanId"
     WHERE dispatch."state" = 'ENQUEUED'
-      AND scan."status" NOT IN ('completed', 'failed')
+      AND scan."status" NOT IN ('completed', 'failed', 'cancelled')
       AND dispatch."enqueuedAt" <= CURRENT_TIMESTAMP - (${ageMs} * INTERVAL '1 millisecond')
     ORDER BY dispatch."enqueuedAt" ASC NULLS FIRST LIMIT ${limit}
   `;
@@ -314,7 +374,7 @@ export async function terminalizeAbandonedStageRun(
         AND dispatch."state" = 'ENQUEUED'
         AND dispatch."runAttemptCount" >= 3
         AND (dispatch."runLeaseUntil" IS NULL OR dispatch."runLeaseUntil" <= CURRENT_TIMESTAMP)
-        AND scan."status" NOT IN ('completed', 'failed')
+        AND scan."status" NOT IN ('completed', 'failed', 'cancelled')
       RETURNING dispatch."scanId", dispatch."stage", dispatch."completedAt"
     ), dead_scan AS (
       UPDATE "Scan" AS scan
@@ -322,7 +382,7 @@ export async function terminalizeAbandonedStageRun(
           "completedAt" = dead_dispatch."completedAt"
       FROM dead_dispatch
       WHERE scan.id = dead_dispatch."scanId"
-        AND scan."status" NOT IN ('completed', 'failed')
+        AND scan."status" NOT IN ('completed', 'failed', 'cancelled')
       RETURNING scan.id
     ), dead_pages AS (
       UPDATE "Page" AS page
@@ -372,7 +432,7 @@ export async function claimStageRun(prisma: Queryable, options: StageRunClaimOpt
       AND dispatch."stage" = ${options.stage}::"DispatchStage"
       AND dispatch."generation" = ${options.generation}
       AND dispatch."state" = 'ENQUEUED'
-      AND scan."status" NOT IN ('completed', 'failed')
+      AND scan."status" NOT IN ('completed', 'failed', 'cancelled')
       AND (dispatch."runLeaseUntil" IS NULL OR dispatch."runLeaseUntil" <= CURRENT_TIMESTAMP)
       AND dispatch."runAttemptCount" < 3
     RETURNING dispatch."scanId" AS "scanId", dispatch."stage" AS "stage",
@@ -404,7 +464,7 @@ export async function lockStageRun(prisma: Queryable, run: StageRun): Promise<bo
     WHERE dispatch."scanId" = ${run.scanId} AND dispatch."stage" = ${run.stage}::"DispatchStage"
       AND dispatch."generation" = ${run.generation} AND dispatch."state" = 'ENQUEUED'
       AND dispatch."runClaimToken" = CAST(${run.runClaimToken} AS UUID)
-      AND dispatch."runLeaseUntil" > CURRENT_TIMESTAMP AND scan."status" NOT IN ('completed', 'failed')
+      AND dispatch."runLeaseUntil" > CURRENT_TIMESTAMP AND scan."status" NOT IN ('completed', 'failed', 'cancelled')
     FOR UPDATE
   `;
   return rows.length === 1;
